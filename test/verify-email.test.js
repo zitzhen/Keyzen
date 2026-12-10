@@ -155,9 +155,14 @@ test('verified UIDs become visible to by-email only after redemption', async () 
     new Request('https://keys.test/vks/v1/by-email/rsa@keyzen.example'),
     env
   );
-  // pool 'open' is still searchable, so this succeeds; assert the distinction
-  // is at least driven by the pool column and not hard-coded.
-  assert.equal(before.status, 200);
+  assert.equal(before.status, 404, 'unconfirmed UIDs must not be found by email');
+
+  for (const u of db.uids) if (u.email === 'rsa@keyzen.example') u.pool = 'verified';
+  const confirmed = await worker.fetch(
+    new Request('https://keys.test/vks/v1/by-email/rsa@keyzen.example'),
+    env
+  );
+  assert.equal(confirmed.status, 200);
 
   for (const u of db.uids) if (u.email === 'rsa@keyzen.example') u.pool = 'unlisted';
   const after = await worker.fetch(

@@ -119,7 +119,9 @@ export class FakeD1 {
       const seen = new Set();
       const out = [];
       for (const u of this.uids) {
-        if (u.pool === 'unlisted') continue;
+        // Mirrors `AND u.pool = 'verified'` in Store.find(): pending UIDs
+        // must be as invisible here as they are in D1.
+        if (u.pool !== 'verified') continue;
         if (text.includes('u.email = ?1')) {
           if (u.email !== a[0]) continue;
         } else if (text.includes('u.uid_norm LIKE ?1')) {
