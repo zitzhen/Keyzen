@@ -225,14 +225,30 @@ function parsePublicKey(body) {
   return { version, created, algo, algoName: ALGO[algo] ?? `algo${algo}`, bits };
 }
 
+// OID to nominal bit size.
+//
+// Two dialects are in circulation for the same curves. RFC 8410 registers
+// 1.3.101.110-113 (2b0601040197550105xx), while GnuPG and libgcrypt emit the
+// older 1.3.6.1.4.1.11591.15.1 (2b06010401da470f01) for Ed25519. Real keys use
+// the libgcrypt form: a table with only the RFC OIDs reports bit size 0, and the
+// index then advertises "0 bit" keys to clients.
 const CURVES = {
-  // OID -> nominal bits
-  '2a8648ce3d030107': 256, // NIST P-256
-  '2b81040022': 384, // NIST P-384
-  '2b81040023': 521, // NIST P-521
-  '2b060104019755010501': 255, // Ed25519
-  '2b060104019755010502': 448, // Ed448
-  '2b060104019755010507': 255, // Curve25519 (legacy ECDH)
+  // NIST
+  '2a8648ce3d030107': 256, // P-256
+  '2b81040022': 384, // P-384
+  '2b81040023': 521, // P-521
+  // RFC 8410 names
+  '2b060104019755010501': 255, // Ed25519 (RFC 8410)
+  '2b060104019755010502': 448, // Ed448 (RFC 8410)
+  '2b060104019755010506': 255, // X25519 (RFC 8410)
+  '2b060104019755010507': 448, // X448 (RFC 8410)
+  // libgcrypt aliases, which GnuPG actually emits
+  '2b06010401da470f01': 255, // Ed25519 (libgcrypt 1.3.6.1.4.1.11591.15.1)
+  '2b060104019755010508': 255, // X25519 (legacy)
+  // Brainpool, used by some German deployments
+  '2b2403030208010107': 256, // brainpoolP256r1
+  '2b240303020801010b': 384, // brainpoolP384r1
+  '2b240303020801010d': 512, // brainpoolP512r1
 };
 
 function curveBits(oid) {

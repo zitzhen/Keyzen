@@ -141,3 +141,27 @@ test('renderIndex escapes uid separators', async () => {
   assert.ok(!uidLine.includes('Weird: Name'));
   assert.ok(uidLine.includes('Weird%3A Name%25'));
 });
+
+// ---------------------------------------------------------------------------
+// Curve bit sizes.
+//
+// GnuPG emits the libgcrypt OID for Ed25519 (1.3.6.1.4.1.11591.15.1), not the
+// RFC 8410 one. A table with only the RFC OIDs reports 0 bits, and the index
+// then advertises "0 bit" keys, which is what real gpg-generated keys produced
+// before this was fixed.
+// ---------------------------------------------------------------------------
+
+test('Ed25519 reports a bit size, not 0', async () => {
+  const key = await parseKey(dearmor(ED));
+  assert.equal(key.algo, 22, 'EdDSA');
+  assert.equal(key.bits, 255, 'Ed25519 must report its curve size');
+  assert.ok(key.bits > 0, 'a zero bit size would be rendered into the index');
+});
+
+test('the index never advertises a zero-bit key', async () => {
+  const key = await parseKey(dearmor(ED));
+  const pub = renderIndex([key]).trim().split('\n')[1].split(':');
+  assert.equal(pub[2], '22');
+  assert.equal(pub[3], '255');
+  assert.notEqual(pub[3], '0');
+});
