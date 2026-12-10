@@ -91,3 +91,23 @@ jobs:
 
       - name: Dry-run deploy
         run: npx wrangler deploy --dry-run --outdir=.wrangler-dry-run
+
+  commits:
+    name: Commit messages
+    # Only pull requests need this: a push to main has already been reviewed.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The range needs history on both sides of the merge base.
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check Conventional Commits and DCO sign-off
+        env:
+          GITHUB_BASE_REF: ${{ github.base_ref }}
+        run: node scripts/check-commits.mjs
