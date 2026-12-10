@@ -48,7 +48,7 @@ test('verificationMail includes the link and the address', () => {
   assert.equal(m.to, 'a@b.example');
   assert.match(m.text, /https:\/\/keys\.test\/vks\/v1\/verify\/tok/);
   assert.match(m.text, /a@b\.example/);
-  assert.match(m.text, /24 小时/);
+  assert.match(m.text, /24 hours/);
 });
 
 test('requesting verification for an unknown address is refused', async () => {

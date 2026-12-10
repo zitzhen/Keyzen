@@ -1,7 +1,8 @@
 // @license AGPL-3.0-only
 // The full v1 user journey, end to end:
 //
-//   管理员导入 -> 请求验证 -> 真实 SMTP 投递 -> 用户点链接 -> 可被搜索
+//   admin import -> request verification -> real SMTP delivery -> owner clicks
+//   the link -> the key becomes searchable
 //
 // Every hop is real: the Worker runs in-process, src/mail.js speaks SMTP over a
 // TCP socket to a protocol-correct test server, and the captured message is
