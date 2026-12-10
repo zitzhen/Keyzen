@@ -86,6 +86,9 @@ jobs:
 
       # The Worker serves ./dist through the ASSETS binding, so it must exist
       # before wrangler can validate the configuration.
+      - name: Check deployment configuration
+        run: node scripts/check-config.mjs
+
       - name: Build assets
         run: npm run build
 

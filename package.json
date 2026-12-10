@@ -14,7 +14,7 @@
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "test": "node --test test/*.test.js",
-    "check": "npm run test && npm run build && node scripts/check-build.mjs"
+    "check": "node scripts/check-config.mjs && npm run test && npm run build && node scripts/check-build.mjs"
   },
   "dependencies": {
     "astro": "^5.18.2"
