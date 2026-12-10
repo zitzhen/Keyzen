@@ -26,12 +26,15 @@
     "enabled": false
   },
 
-  // Workers Free gives 10 ms of CPU per request. The hand-rolled packet parser
-  // handles a 100 KiB key in well under 0.1 ms, so this only matters on the
-  // Paid plan. Leave the Paid default; on Free the plan ceiling still applies.
-  "limits": {
-    "cpu_ms": 30000
-  },
+  // No `limits.cpu_ms` here on purpose. The Free plan rejects a Worker that
+  // declares one with "CPU limits are not supported for the Free plan" (error
+  // 100328), and only after the upload has started.
+  //
+  // The code is written to fit the Free tier's 10 ms: parsing a 93 KiB key takes
+  // 1.28 ms and the index renders in 0.14 ms. Re-add the block after upgrading
+  // if a longer limit is ever needed, for example for large multi-key uploads.
+  //
+  // "limits": { "cpu_ms": 30000 },
 
   // Static site (Astro SSG) plus the API on one hostname.
   //
