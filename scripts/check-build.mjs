@@ -1,0 +1,83 @@
+// @license AGPL-3.0-only
+// Guard the static build. Runs in CI after `astro build`.
+//
+// These are the properties the deployment depends on, not style preferences:
+// if the build silently starts emitting a framework bundle, or drops a page,
+// the site still "works" locally but the cost and the surface change.
+
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, relative } from 'node:path';
+
+const DIST = 'dist';
+const REQUIRED_PAGES = ['index.html', 'docs/index.html', 'policy/index.html', 'verify/index.html'];
+const MAX_HTML_BYTES = 120 * 1024; // per page, uncompressed
+const MAX_TOTAL_BYTES = 512 * 1024;
+
+const problems = [];
+const notes = [];
+
+function walk(dir, out = []) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) walk(full, out);
+    else out.push(full);
+  }
+  return out;
+}
+
+let files;
+try {
+  files = walk(DIST);
+} catch {
+  console.error(`check-build: no ${DIST}/ directory. Run "npm run build" first.`);
+  process.exit(1);
+}
+
+// 1. Every expected page must exist.
+for (const page of REQUIRED_PAGES) {
+  if (!files.includes(join(DIST, page))) problems.push(`missing page: ${page}`);
+}
+
+// 2. No external JavaScript bundles. The site is documentation; a framework
+//    bundle would add weight and, more importantly, imply hydration the
+//    deployment does not enable.
+for (const f of files) {
+  if (f.endsWith('.js') || f.endsWith('.mjs')) {
+    problems.push(`unexpected JS bundle in output: ${relative(DIST, f)}`);
+  }
+}
+
+// 3. Size budgets.
+let total = 0;
+for (const f of files) {
+  const size = statSync(f).size;
+  total += size;
+  if (f.endsWith('.html') && size > MAX_HTML_BYTES) {
+    problems.push(`${relative(DIST, f)} is ${(size / 1024).toFixed(1)} KiB (limit ${MAX_HTML_BYTES / 1024} KiB)`);
+  }
+}
+if (total > MAX_TOTAL_BYTES) {
+  problems.push(`total output is ${(total / 1024).toFixed(0)} KiB (limit ${MAX_TOTAL_BYTES / 1024} KiB)`);
+}
+
+// 4. No absolute localhost references: they only work in development and break
+//    once the Worker serves the site.
+for (const f of files.filter((f) => f.endsWith('.html'))) {
+  const html = readFileSync(f, 'utf8');
+  if (/https?:\/\/(localhost|127\.0\.0\.1)/.test(html)) {
+    problems.push(`${relative(DIST, f)} references localhost`);
+  }
+  if (!/<html[^>]*lang="/.test(html)) {
+    problems.push(`${relative(DIST, f)} has no <html lang>`);
+  }
+}
+
+notes.push(`${files.length} files, ${(total / 1024).toFixed(0)} KiB total`);
+
+if (problems.length > 0) {
+  console.error('check-build: FAILED');
+  for (const p of problems) console.error(`  - ${p}`);
+  process.exit(1);
+}
+
+console.log(`check-build: ok (${notes.join(', ')})`);

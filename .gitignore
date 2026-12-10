@@ -1,0 +1,20 @@
+node_modules/
+
+# Build output. `npm run build` produces this; it is uploaded by the asset
+# binding at deploy time, never committed.
+dist/
+.astro/
+.wrangler/
+.wrangler-dry-run/
+
+# Local secrets for `wrangler dev`. Never commit this.
+.dev.vars
+
+# Local npm cache used in sandboxed environments.
+.npmcache/
+
+# Editor and OS noise.
+.DS_Store
+*.log
+.idea/
+.vscode/

@@ -1,0 +1,25 @@
+{
+  "name": "keyzen",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "An OpenPGP keyserver on Cloudflare's edge, speaking HKPS over port 443.",
+  "license": "AGPL-3.0-only",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "astro build",
+    "dev:site": "astro dev",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "node --test test/*.test.js",
+    "check": "npm run test && npm run build && node scripts/check-build.mjs"
+  },
+  "dependencies": {
+    "astro": "^5.18.2"
+  },
+  "devDependencies": {
+    "wrangler": "^4.42.0"
+  }
+}
