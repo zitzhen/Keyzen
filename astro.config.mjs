@@ -21,4 +21,14 @@ export default defineConfig({
   devToolbar: {
     enabled: false,
   },
+  vite: {
+    build: {
+      // The site ships no JavaScript files (scripts/check-build.mjs enforces
+      // it), so page scripts are always inlined into their HTML, whatever
+      // their size. Astro's default only inlines scripts under 4 KiB and would
+      // otherwise emit a bundle once a page outgrows that. Every other asset
+      // keeps the default rule (returning undefined falls back to it).
+      assetsInlineLimit: (file) => (file.endsWith('.js') ? true : undefined),
+    },
+  },
 });
