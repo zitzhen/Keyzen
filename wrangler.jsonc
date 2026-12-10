@@ -78,7 +78,7 @@
     {
       "binding": "DB",
       "database_name": "keyzen",
-      "database_id": "REPLACE_WITH_D1_ID",
+      "database_id": "2d4b453a-76ce-4fac-8757-625c2f480083",
       "migrations_dir": "migrations"
     }
   ],
@@ -86,14 +86,14 @@
   "r2_buckets": [
     {
       "binding": "BUCKET",
-      "bucket_name": "keyzen-keys"
+      "bucket_name": "keyzen-key"
     }
   ],
 
   "kv_namespaces": [
     {
       "binding": "CONFIG",
-      "id": "REPLACE_WITH_KV_ID"
+      "id": "1ac17a71e1b74ccb85a07f70f6d5f273"
     }
   ],
 
