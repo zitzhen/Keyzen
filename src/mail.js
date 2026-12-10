@@ -1,0 +1,163 @@
+// @license AGPL-3.0-only
+// Outbound SMTP over a third-party relay.
+//
+// Workers can open outbound TCP sockets on any port EXCEPT 25
+// (https://developers.cloudflare.com/workers/runtime-apis/tcp-sockets/).
+// So the relay must offer 465 (implicit TLS) or 587 (STARTTLS).
+//
+// Cost note: the whole exchange is I/O wait, which does not consume CPU time,
+// so it fits the Free plan's 10 ms budget. It must still run inside
+// ctx.waitUntil() so the HTTP response is not held open for seconds.
+
+const CRLF = '\r\n';
+
+// `cloudflare:sockets` only resolves inside the Workers runtime. Loading it
+// lazily keeps this module importable under plain Node for tests, and lets the
+// SMTP code be swapped out entirely when SMTP_* is not configured.
+let socketImpl = null;
+
+/** Test seam: swap the TCP layer for a fake, or reset it with null. */
+export function setSocketImpl(impl) {
+  socketImpl = impl;
+}
+
+async function sockets() {
+  if (socketImpl) return { connect: socketImpl };
+  return import('cloudflare:sockets');
+}
+
+/** Read a full SMTP reply (handles multi-line `250-...` continuations). */
+async function readReply(reader, decoder) {
+  let buf = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) throw new Error('smtp: connection closed');
+    buf += decoder.decode(value, { stream: true });
+    // A reply ends with "NNN <text>" (space, not hyphen).
+    const m = buf.match(/(\d{3}) [^\r\n]*(?:\r\n|$)/);
+    if (m) return { code: Number(m[1]), text: buf };
+    if (buf.length > 8192) throw new Error('smtp: reply too long');
+  }
+}
+
+class SmtpSession {
+  constructor(socket) {
+    this.socket = socket;
+    this.writer = socket.writable.getWriter();
+    this.reader = socket.readable.getReader();
+    this.decoder = new TextDecoder();
+  }
+
+  async cmd(line, expect) {
+    // The write must be awaited: WritableStream.write resolves only once the
+    // chunk is accepted, and reading a reply before the command has actually
+    // been flushed can return a stale or missing response.
+    await this.writer.write(new TextEncoder().encode(line + CRLF));
+    const reply = await readReply(this.reader, this.decoder);
+    if (expect && !expect.includes(reply.code)) {
+      throw new Error(`smtp: ${line.split(' ')[0]} returned ${reply.code}: ${reply.text.trim()}`);
+    }
+    return reply;
+  }
+
+  async close() {
+    try {
+      await this.writer.close();
+    } catch {
+      // already closed
+    }
+    try {
+      this.socket.close();
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function b64(s) {
+  if (typeof btoa === 'function') return btoa(unescape(encodeURIComponent(s)));
+  return Buffer.from(s, 'utf8').toString('base64');
+}
+
+/**
+ * Send one plain-text message.
+ *
+ * @param {object} cfg  { host, port, user, pass, from }
+ * @param {object} mail { to, subject, text }
+ */
+export async function sendMail(cfg, mail) {
+  const { connect } = await sockets();
+  const port = Number(cfg.port);
+  const implicitTls = port === 465;
+  const socket = connect(
+    { hostname: cfg.host, port },
+    { secureTransport: implicitTls ? 'on' : 'starttls' }
+  );
+
+  let session = new SmtpSession(socket);
+  let active = session;
+  let secureSocket = socket;
+  try {
+    await socket.opened;
+    await readReply(active.reader, active.decoder); // 220 greeting
+
+    if (!implicitTls) {
+      await active.cmd('EHLO keyzen', [250]);
+      await active.cmd('STARTTLS', [220]);
+      secureSocket = socket.startTls();
+      // startTls() returns a NEW socket; the old one is closed and its streams
+      // must not be touched again. Building a fresh session is the only correct
+      // move -- reusing the old readers throws "ReadableStream is locked".
+      active = new SmtpSession(secureSocket);
+      await active.cmd('EHLO keyzen', [250]);
+    } else {
+      await active.cmd('EHLO keyzen', [250]);
+    }
+
+    if (cfg.user) {
+      await active.cmd('AUTH LOGIN', [334]);
+      await active.cmd(b64(cfg.user), [334]);
+      await active.cmd(b64(cfg.pass), [235]);
+    }
+
+    await active.cmd(`MAIL FROM:<${cfg.from}>`, [250]);
+    await active.cmd(`RCPT TO:<${mail.to}>`, [250, 251]);
+    await active.cmd('DATA', [354]);
+
+    const body = [
+      `From: ${cfg.from}`,
+      `To: ${mail.to}`,
+      `Subject: ${mail.subject}`,
+      `Date: ${new Date().toUTCString()}`,
+      `Message-ID: <${crypto.randomUUID()}@${cfg.from.split('@')[1] || 'keyzen'}>`,
+      'MIME-Version: 1.0',
+      'Content-Type: text/plain; charset=utf-8',
+      'Content-Transfer-Encoding: 8bit',
+      '',
+      mail.text.replace(/\r?\n/g, CRLF),
+    ].join(CRLF);
+
+    await active.cmd(body + CRLF + '.', [250]);
+    await active.cmd('QUIT', [221]).catch(() => {});
+    return { ok: true };
+  } finally {
+    await session.close();
+  }
+}
+
+/** Compose the verification message. */
+export function verificationMail({ to, link, siteName, ttlHours }) {
+  return {
+    to,
+    subject: `[${siteName}] 确认你的邮箱以发布公钥`,
+    text: [
+      `有人在 ${siteName} 提交了你的邮箱地址 ${to}，要求把它发布为 OpenPGP 公钥的已验证身份。`,
+      '',
+      '如果这是你本人操作，请打开下面的链接完成确认：',
+      link,
+      '',
+      `链接将在 ${ttlHours} 小时后失效，且只能使用一次。`,
+      '如果你没有发起这个请求，请忽略本邮件——不会有任何变化。',
+    ].join('\n'),
+  };
+}
