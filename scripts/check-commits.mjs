@@ -14,7 +14,7 @@ const TYPES = [
   'feat', 'fix', 'docs', 'test', 'ci', 'chore',
   'refactor', 'perf', 'build', 'i18n', 'revert',
 ];
-const SCOPES = new Set(['pgp', 'worker', 'site', 'mail', 'db', 'ci']);
+const SCOPES = new Set(['pgp', 'worker', 'site', 'mail', 'db', 'ci', 'config']);
 
 // Types may contain digits (i18n).
 const SUBJECT_RE = /^([a-z][a-z0-9]*)(?:\(([a-z0-9._-]+)\))?: (\S.*)$/;

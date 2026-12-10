@@ -71,7 +71,7 @@ The subject is lowercase, imperative, and has no trailing period. Keep it under
 `perf`, `build`, `i18n`, `revert`.
 
 **Scopes** name the part of the tree that changed: `pgp`, `worker`, `site`,
-`mail`, `db`, `ci`. Omit the scope when the change is repository-wide.
+`mail`, `db`, `ci`, `config`. Omit the scope when the change is repository-wide.
 
 ```
 feat(worker): refuse short key IDs with 404
