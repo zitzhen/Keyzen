@@ -1,0 +1,102 @@
+---
+import Base from '../../layouts/Base.astro';
+
+const host = 'keyzen.zitzhen.cn';
+---
+
+<Base
+  title="Policy"
+  description="What Keyzen accepts, what it publishes, and what it refuses."
+>
+  <h1>Policy</h1>
+  <p class="lede">
+    The rules this instance operates under. They are deliberately narrow: a
+    keyserver that accepts everything becomes useless quickly.
+  </p>
+
+  <h2>Submissions</h2>
+
+  <p>
+    Public uploads are disabled. The operator imports keys directly and then asks
+    the owner to confirm the address. This is a temporary posture, not a
+    permanent one; the plan is to open a web form first and the native
+    <code>POST /pks/add</code> endpoint later.
+  </p>
+
+  <p>
+    When uploads open, a key will only be published after its address is
+    confirmed. Anything that arrives unverified will stay retrievable by
+    fingerprint but invisible to search.
+  </p>
+
+  <h2>What is accepted</h2>
+
+  <ul>
+    <li>Transferable public keys that carry at least one valid self-signature.</li>
+    <li>Up to 512 KiB per key, up to 1 MiB per submission.</li>
+    <li>Up to 64 user IDs per key.</li>
+    <li>Version 4 keys and signatures.</li>
+  </ul>
+
+  <h2>What is rejected</h2>
+
+  <ul>
+    <li>
+      Keys whose self-signatures do not verify. The issuer field is
+      attacker-controlled, so it is checked cryptographically rather than
+      trusted.
+    </li>
+    <li>Third-party signatures. They are discarded, not stored.</li>
+    <li>Corrupted or truncated packet streams.</li>
+  </ul>
+
+  <div class="note">
+    Dropping third-party signatures removes the certificate-flooding attack class
+    that plagued SKS-era servers. The trade-off is that this is not a web of
+    trust server; it does not accumulate signatures from other people.
+  </div>
+
+  <h2>Publication states</h2>
+
+  <table>
+    <thead>
+      <tr><th>State</th><th>Meaning</th><th>Searchable</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Pending</td><td>Stored, ownership not yet proven</td><td>No</td></tr>
+      <tr><td>Verified</td><td>Owner confirmed the address</td><td>Yes</td></tr>
+      <tr><td>Unlisted</td><td>Owner asked to stay out of search</td><td>No</td></tr>
+    </tbody>
+  </table>
+
+  <p>
+    Fingerprint retrieval works in all three states. Removing that would break
+    the workflow: a key must be fetchable before anyone can verify it.
+  </p>
+
+  <h2>Rate limits</h2>
+
+  <p>
+    Verification messages are limited per address (3 per day, 5 minute cooldown)
+    and per network address (3 per minute, 20 per day). The request is refused
+    unless the address is already a user ID on the key being verified, so this
+    endpoint cannot be used to send mail to strangers.
+  </p>
+
+  <h2>Retention and removal</h2>
+
+  <p>
+    Verification tokens expire after 24 hours and are single-use. Expired tokens
+    are swept daily. Keys remain until the operator removes them; a key owner can
+    request removal or an unlisted state by contacting
+    <a href="mailto:keyzen-admin@{host}">keyzen-admin@{host}</a>.
+  </p>
+
+  <h2>No warranty</h2>
+
+  <p>
+    A keyserver is a distribution channel, not an authority. Everything it serves
+    is untrusted input until your own client has checked the signatures. Do not
+    treat presence here as any kind of endorsement.
+  </p>
+</Base>

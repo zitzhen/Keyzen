@@ -1,0 +1,76 @@
+---
+import Base from '../layouts/Base.astro';
+
+const host = 'keyzen.zitzhen.cn';
+---
+
+<Base
+  title="Keyzen"
+  description="An OpenPGP keyserver that runs entirely on Cloudflare's edge — no server to operate, no port outside 443."
+>
+  <h1>Keyzen</h1>
+  <p class="lede">
+    An OpenPGP keyserver that runs entirely on Cloudflare's edge. Speak
+    <code>hkps</code> to it with GnuPG, on port 443, with no server to operate.
+  </p>
+
+  <h2>Use it</h2>
+  <p>Point GnuPG at this host. No flags, no client configuration, no non-standard port.</p>
+
+  <pre><code># fetch a key by fingerprint
+gpg --keyserver hkps://{host} --recv-keys 0x0123456789ABCDEF0123456789ABCDEF01234567
+
+# search by name or address
+gpg --keyserver hkps://{host} --search-keys alice@{host}</code></pre>
+
+  <div class="note">
+    To make it permanent, add <code>keyserver hkps://{host}</code> to
+    <code>~/.gnupg/gpg.conf</code>. With <code>--auto-key-retrieve</code>, GnuPG will
+    fetch a missing key automatically while verifying a signature.
+  </div>
+
+  <h2>How publication works</h2>
+  <p>
+    A key becomes discoverable only after the address it carries has been proven.
+    Until then it is retrievable <em>by fingerprint</em> but stays out of search
+    results and out of WKD. This is what keeps a shared keyserver from filling up
+    with keys that merely claim an address.
+  </p>
+
+  <table>
+    <thead>
+      <tr><th>State</th><th>Fetch by fingerprint</th><th>Searchable</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Pending (imported, not yet proven)</td><td>Yes</td><td>No</td></tr>
+      <tr><td>Verified</td><td>Yes</td><td>Yes</td></tr>
+      <tr><td>Unlisted (verified, opted out)</td><td>Yes</td><td>No</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Submissions</h2>
+  <p>
+    This instance does not accept public uploads. Keys are imported by the operator
+    and then verified by their owner. If you would like a key published here, ask
+    the operator to import it, and expect a confirmation email at the address the
+    key carries.
+  </p>
+  <p>
+    For the reasoning behind that policy, and the staged plan towards user
+    submissions, see <a href="/docs/">the documentation</a>.
+  </p>
+
+  <h2>Endpoints</h2>
+  <table>
+    <thead>
+      <tr><th>Path</th><th>Purpose</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>/pks/lookup?op=get</code></td><td>HKP key retrieval</td></tr>
+      <tr><td><code>/pks/lookup?op=index</code></td><td>HKP machine-readable index</td></tr>
+      <tr><td><code>/vks/v1/by-fingerprint/&lt;fpr&gt;</code></td><td>Direct lookup by fingerprint</td></tr>
+      <tr><td><code>/vks/v1/by-email/&lt;addr&gt;</code></td><td>Lookup by verified address</td></tr>
+      <tr><td><code>/.well-known/openpgpkey/hu/&lt;hash&gt;</code></td><td>WKD, for <code>gpg --locate-keys</code></td></tr>
+    </tbody>
+  </table>
+</Base>

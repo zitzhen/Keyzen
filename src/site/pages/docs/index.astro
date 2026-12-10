@@ -1,0 +1,149 @@
+---
+import Base from '../../layouts/Base.astro';
+
+const host = 'keyzen.zitzhen.cn';
+---
+
+<Base
+  title="Documentation"
+  description="How Keyzen serves OpenPGP keys over HKPS and WKD, and what clients can rely on."
+>
+  <h1>Documentation</h1>
+  <p class="lede">
+    What this service is, what it guarantees, and how to talk to it from GnuPG or
+    from your own code.
+  </p>
+
+  <h2>Protocol support</h2>
+
+  <table>
+    <thead>
+      <tr><th>Interface</th><th>Client</th><th>Notes</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>hkps://{host}</code></td>
+        <td><code>gpg --keyserver</code></td>
+        <td>HKP over HTTPS on the standard port 443</td>
+      </tr>
+      <tr>
+        <td><code>/vks/v1/*</code></td>
+        <td>Scripts, web clients</td>
+        <td>JSON and armored responses, in the style of keys.openpgp.org</td>
+      </tr>
+      <tr>
+        <td><code>/.well-known/openpgpkey/</code></td>
+        <td><code>gpg --locate-keys</code></td>
+        <td>WKD, limited to addresses at this hostname</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>Retrieving keys</h2>
+
+  <pre><code># by fingerprint (always works, regardless of publication state)
+gpg --keyserver hkps://{host} \
+    --recv-keys 0x0123456789ABCDEF0123456789ABCDEF01234567
+
+# by name or address (only verified identities appear)
+gpg --keyserver hkps://{host} --search-keys alice@{host}</code></pre>
+
+  <p>
+    Eight-digit short key IDs are refused with <code>404</code>. Combinations are
+    common enough to be a real risk, and the HKP draft requires servers not to
+    answer them. Use the full fingerprint or the 64-bit long key ID.
+  </p>
+
+  <h2>Search semantics</h2>
+
+  <p>
+    Search is a case-insensitive substring match over user IDs, backed by a
+    full-text index. Addresses are matched exactly. At most 21 results are
+    returned, which is the conventional HKP limit.
+  </p>
+
+  <p>
+    Only identities in the <em>verified</em> state are indexed. A key that was
+    imported but never confirmed appears under no search term at all, though it
+    remains retrievable by fingerprint.
+  </p>
+
+  <h2>WKD</h2>
+
+  <p>
+    Web Key Directory lookup works for addresses at this hostname, for example
+    <code>alice@{host}</code>. This is a property of the protocol, not a policy
+    choice: WKD derives the lookup URL from the domain part of the address, so a
+    server can only answer for the domain it is deployed on.
+  </p>
+
+  <pre><code>gpg --locate-keys alice@{host}</code></pre>
+
+  <h2>What GnuPG will send</h2>
+
+  <p>
+    Useful when debugging or writing a client. Dirmngr speaks HTTP/1.0 and sends
+    no <code>User-Agent</code>:
+  </p>
+
+  <table>
+    <thead>
+      <tr><th>Command</th><th>Request</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>--recv-keys &lt;fpr&gt;</code></td>
+        <td><code>GET /pks/lookup?op=get&amp;options=mr&amp;search=0x&lt;fpr&gt;</code></td>
+      </tr>
+      <tr>
+        <td><code>--search-keys &lt;text&gt;</code></td>
+        <td><code>GET /pks/lookup?op=index&amp;options=mr&amp;fingerprint=on&amp;search=&lt;text&gt;</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>Responses</h2>
+
+  <table>
+    <thead>
+      <tr><th>Situation</th><th>Status</th><th>Body</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Key found</td>
+        <td><code>200</code></td>
+        <td><code>application/pgp-keys</code>, binary, fixed length</td>
+      </tr>
+      <tr><td>No such key</td><td><code>404</code></td><td>Short explanation, never cached</td></tr>
+      <tr><td>Unsupported operation</td><td><code>501</code></td><td>Short explanation</td></tr>
+      <tr><td>Submission without authorization</td><td><code>401</code></td><td>Short explanation</td></tr>
+    </tbody>
+  </table>
+
+  <div class="note">
+    Responses are length-delimited rather than chunked, because dirmngr has no
+    chunked decoder. This is deliberate and load-bearing; see the client
+    contract in the repository for the full list of constraints.
+  </div>
+
+  <h2>Privacy</h2>
+
+  <p>
+    An address is only published after its owner confirms a message sent to it.
+    Until then the key exists but is not discoverable. An owner may also ask the
+    operator to mark an identity as unlisted, which keeps it out of search and
+    WKD while leaving fingerprint retrieval working.
+  </p>
+
+  <p>
+    Keys are stored as the exact bytes that were imported. The service does not
+    rewrite packet streams, strip user IDs, or accept third-party signatures.
+  </p>
+
+  <h2>Source</h2>
+
+  <p>
+    The implementation, the protocol research behind it, and the deployment
+    notes live in the repository. Everything is AGPL-3.0-only.
+  </p>
+</Base>

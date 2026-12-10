@@ -1,0 +1,6 @@
+# The documentation is public. The API is meant for GnuPG, not crawlers.
+User-agent: *
+Allow: /
+Disallow: /pks/
+Disallow: /vks/v1/upload
+Disallow: /admin/

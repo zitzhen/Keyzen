@@ -1,0 +1,107 @@
+---
+import Base from '../../layouts/Base.astro';
+
+const host = 'keyzen.zitzhen.cn';
+---
+
+<Base
+  title="Verify a key"
+  description="Check whether an address has a published key on this server."
+>
+  <h1>Verify a key</h1>
+  <p class="lede">
+    Look up whether an address has a verified key here. This runs in your browser
+    against the public API; nothing about your query is rendered on the server.
+  </p>
+
+  <form id="lookup" novalidate>
+    <label for="addr">Email address</label>
+    <p>
+      <input
+        id="addr"
+        name="addr"
+        type="email"
+        required
+        autocomplete="email"
+        placeholder={`alice@${host}`}
+        style="width:100%;padding:.6rem .7rem;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg);font:inherit"
+      />
+    </p>
+    <p>
+      <button
+        type="submit"
+        style="padding:.55rem 1.1rem;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);font:inherit;cursor:pointer"
+      >
+        Check
+      </button>
+    </p>
+  </form>
+
+  <div id="result" role="status" aria-live="polite"></div>
+
+  <h2>Why a lookup can be empty</h2>
+  <p>
+    An address only appears here once its owner has confirmed the message we sent
+    them. A key that was imported minutes ago may still be pending, and a key
+    someone chose to unlist will never appear. In both cases the key can still be
+    fetched if you know its fingerprint.
+  </p>
+
+  <pre><code>gpg --keyserver hkps://{host} --recv-keys 0x&lt;fingerprint&gt;</code></pre>
+
+  <script>
+    // Progressive enhancement: the page is fully readable without this script.
+    // Kept dependency-free and small so the site ships no framework.
+    const form = document.getElementById('lookup');
+    const result = document.getElementById('result');
+
+    function render(text, isError = false) {
+      result.innerHTML = '';
+      const p = document.createElement('p');
+      p.textContent = text;
+      if (isError) p.style.color = 'var(--muted)';
+      result.append(p);
+    }
+
+    form?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const addr = (document.getElementById('addr') as HTMLInputElement).value.trim();
+      if (!addr) return;
+
+      render('Checking…');
+      try {
+        const res = await fetch(`/vks/v1/by-email/${encodeURIComponent(addr)}`);
+        if (res.status === 404) {
+          render('No published key for that address.');
+          return;
+        }
+        if (!res.ok) {
+          render(`Lookup failed (${res.status}).`, true);
+          return;
+        }
+        const text = await res.text();
+        const fpr = text
+          .split('\n')
+          .map((l) => l.trim())
+          .find((l) => l && !l.startsWith('-----') && !l.includes(': '));
+
+        const wrap = document.createElement('div');
+        const heading = document.createElement('p');
+        heading.textContent = 'A key is published for this address.';
+        wrap.append(heading);
+        if (fpr) {
+          const hint = document.createElement('p');
+          hint.append('Verify it with: ');
+          const code = document.createElement('code');
+          code.textContent = `gpg --keyserver hkps://${location.hostname} --recv-keys 0x${fpr}`;
+          hint.append(code);
+          wrap.append(hint);
+        }
+        result.innerHTML = '';
+        result.append(wrap);
+      } catch {
+        render('Network error while looking that up.', true);
+      }
+    });
+  </script>
+</Base>

@@ -1,0 +1,252 @@
+---
+// Base layout for every static page.
+//
+// No client-side framework and no hydration: the site is documentation plus a
+// small amount of progressive enhancement, so it ships zero JavaScript by
+// default. Pages that need to call the API add a <script> of their own.
+export interface Props {
+  title: string;
+  description: string;
+}
+
+const { title, description } = Astro.props;
+const canonical = new URL(Astro.url.pathname, Astro.site ?? 'https://keyzen.zitzhen.cn');
+const siteName = 'Keyzen';
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title === siteName ? siteName : `${title} — ${siteName}`}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={canonical.href} />
+    <meta name="color-scheme" content="light dark" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="site-header">
+      <a class="brand" href="/">{siteName}</a>
+      <nav aria-label="Primary">
+        <a href="/docs/">Docs</a>
+        <a href="/policy/">Policy</a>
+        <a href="/verify/">Verify a key</a>
+      </nav>
+    </header>
+    <main id="main">
+      <slot />
+    </main>
+    <footer class="site-footer">
+      <p>
+        An OpenPGP keyserver built on Cloudflare's edge.
+        Source is AGPL-3.0-only.
+      </p>
+    </footer>
+  </body>
+</html>
+
+<style is:global>
+  :root {
+    color-scheme: light dark;
+    --fg: #14181d;
+    --muted: #5b6572;
+    --bg: #fbfcfd;
+    --card: #ffffff;
+    --line: #e2e7ee;
+    --accent: #0b6b52;
+    --code-bg: #f3f5f8;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --fg: #e8edf3;
+      --muted: #9aa7b6;
+      --bg: #0e1216;
+      --card: #151b21;
+      --line: #242e38;
+      --accent: #4bd6ab;
+      --code-bg: #10161c;
+    }
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font: 16px/1.65 ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Noto Sans", sans-serif;
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+  }
+
+  main {
+    flex: 1;
+    width: 100%;
+    max-width: 46rem;
+    margin: 0 auto;
+    padding: 3rem 1.25rem 5rem;
+  }
+
+  .skip {
+    position: absolute;
+    left: -9999px;
+  }
+  .skip:focus {
+    left: 1rem;
+    top: 1rem;
+    background: var(--card);
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    z-index: 10;
+  }
+
+  .site-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1.5rem;
+    max-width: 46rem;
+    margin: 0 auto;
+    padding: 1.5rem 1.25rem 0;
+    flex-wrap: wrap;
+  }
+
+  .brand {
+    font-weight: 650;
+    font-size: 1.05rem;
+    color: var(--fg);
+    text-decoration: none;
+    letter-spacing: -0.01em;
+  }
+
+  .site-header nav {
+    display: flex;
+    gap: 1.25rem;
+    font-size: 0.875rem;
+    flex-wrap: wrap;
+  }
+
+  .site-header nav a {
+    color: var(--muted);
+    text-decoration: none;
+  }
+
+  .site-header nav a:hover,
+  .site-header nav a[aria-current="page"] {
+    color: var(--fg);
+  }
+
+  .site-footer {
+    max-width: 46rem;
+    width: 100%;
+    margin: 0 auto;
+    padding: 1.25rem 1.25rem 3rem;
+    border-top: 1px solid var(--line);
+    color: var(--muted);
+    font-size: 0.8rem;
+  }
+
+  h1 {
+    font-size: 1.9rem;
+    letter-spacing: -0.02em;
+    margin: 0 0 0.4rem;
+    line-height: 1.2;
+  }
+
+  h2 {
+    font-size: 1.1rem;
+    margin: 2.5rem 0 0.75rem;
+    letter-spacing: -0.01em;
+  }
+
+  h3 {
+    font-size: 0.95rem;
+    margin: 1.75rem 0 0.5rem;
+  }
+
+  p {
+    margin: 0 0 1rem;
+  }
+
+  .lede {
+    color: var(--muted);
+    font-size: 1.05rem;
+    margin: 0 0 2.5rem;
+  }
+
+  a {
+    color: var(--accent);
+  }
+
+  code {
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    font-size: 0.9em;
+  }
+
+  p code,
+  li code,
+  td code {
+    background: var(--code-bg);
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    padding: 0.1em 0.35em;
+  }
+
+  pre {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 1rem 1.1rem;
+    overflow-x: auto;
+    font-size: 0.85rem;
+    line-height: 1.6;
+  }
+
+  pre code {
+    background: none;
+    border: 0;
+    padding: 0;
+  }
+
+  table {
+    border-collapse: collapse;
+    width: 100%;
+    font-size: 0.9rem;
+    margin: 0 0 1rem;
+  }
+
+  th,
+  td {
+    text-align: left;
+    padding: 0.5rem 0.6rem;
+    border-bottom: 1px solid var(--line);
+    vertical-align: top;
+  }
+
+  th {
+    color: var(--muted);
+    font-weight: 500;
+  }
+
+  .note {
+    border-left: 3px solid var(--accent);
+    padding: 0.1rem 0 0.1rem 1rem;
+    color: var(--muted);
+    margin: 1.25rem 0;
+  }
+
+  ul,
+  ol {
+    padding-left: 1.25rem;
+  }
+
+  li {
+    margin-bottom: 0.4rem;
+  }
+</style>
