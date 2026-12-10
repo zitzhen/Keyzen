@@ -163,7 +163,7 @@ async function handleVks(request, env, url, ctx) {
       return new Response(msg + '\n', { status: 400, headers: { 'content-type': 'text/plain; charset=utf-8' } });
     }
     return new Response(
-      `已验证 ${r.email}。该身份现在可以被按邮箱搜索到。\n`,
+      `Verified ${r.email}. This identity is now searchable by address.\n`,
       { status: 200, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } }
     );
   }

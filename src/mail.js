@@ -149,15 +149,16 @@ export async function sendMail(cfg, mail) {
 export function verificationMail({ to, link, siteName, ttlHours }) {
   return {
     to,
-    subject: `[${siteName}] 确认你的邮箱以发布公钥`,
+    subject: `[${siteName}] Confirm your address to publish a key`,
     text: [
-      `有人在 ${siteName} 提交了你的邮箱地址 ${to}，要求把它发布为 OpenPGP 公钥的已验证身份。`,
+      `Someone submitted ${to} at ${siteName}, asking for it to be published as a`,
+      'verified identity on an OpenPGP key.',
       '',
-      '如果这是你本人操作，请打开下面的链接完成确认：',
+      'If that was you, open the link below to confirm:',
       link,
       '',
-      `链接将在 ${ttlHours} 小时后失效，且只能使用一次。`,
-      '如果你没有发起这个请求，请忽略本邮件——不会有任何变化。',
+      `The link expires in ${ttlHours} hours and can be used once.`,
+      'If you did not request this, ignore this message. Nothing will change.',
     ].join('\n'),
   };
 }
