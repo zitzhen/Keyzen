@@ -9,7 +9,13 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
 const DIST = 'dist';
-const REQUIRED_PAGES = ['index.html', 'docs/index.html', 'policy/index.html', 'verify/index.html'];
+const REQUIRED_PAGES = [
+  'index.html',
+  'docs/index.html',
+  'policy/index.html',
+  'verify/index.html',
+  'search/index.html',
+];
 const MAX_HTML_BYTES = 120 * 1024; // per page, uncompressed
 const MAX_TOTAL_BYTES = 512 * 1024;
 
