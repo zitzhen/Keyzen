@@ -1,0 +1,108 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "keyzen",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+
+  "observability": {
+    "enabled": true
+  },
+
+  // Workers Cache is deliberately OFF.
+  //
+  // It would sit in front of the Worker and skip execution on a hit, which
+  // sounds attractive, but the pricing docs are explicit: with caching enabled
+  // *every* request to the Worker is billed at the standard rate, including
+  // "requests that are normally free: static asset requests". On the Free plan
+  // that means each landing-page view would consume one of the 100,000 daily
+  // requests otherwise available for key lookups.
+  //
+  // Requests, not CPU, are the binding constraint here: HKP get/index are
+  // already ~0.2 ms each. So the cache is a net loss unless CPU becomes the
+  // bottleneck. Flip this to true only after moving the site to a separate
+  // deployment target.
+  "cache": {
+    "enabled": false
+  },
+
+  // Workers Free gives 10 ms of CPU per request. The hand-rolled packet parser
+  // handles a 100 KiB key in well under 0.1 ms, so this only matters on the
+  // Paid plan. Leave the Paid default; on Free the plan ceiling still applies.
+  "limits": {
+    "cpu_ms": 30000
+  },
+
+  // Static site (Astro SSG) plus the API on one hostname.
+  //
+  // WKD constrains this: the lookup URL is derived from the *email* domain, so
+  // /.well-known/openpgpkey/ must live on the same hostname users' addresses
+  // use. That is why the docs site and the API share keyzen.zitzhen.cn.
+  //
+  // run_worker_first stays narrow on purpose. On the Free plan, a request that
+  // matches one of these prefixes but exceeds the daily quota returns 429
+  // rather than falling back to the asset. Everything not listed here is served
+  // straight from the asset store without invoking (or billing) the Worker.
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "404-page",
+    "run_worker_first": [
+      "/pks/*",
+      "/vks/*",
+      "/.well-known/openpgpkey/*",
+      "/admin/*"
+    ]
+  },
+
+  "vars": {
+    "WKD_POLICY": "protocol-version: 1\nsubmission-address: keyzen-admin@keyzen.zitzhen.cn\n",
+    "SITE_NAME": "Keyzen",
+    "MAIL_FROM": "noreply@keyzen.zitzhen.cn",
+    // v1 accepts no public submissions; see docs/v1-spec.md.
+    "OPEN_UPLOAD": "0"
+  },
+
+  // Secrets are set with `wrangler secret put`, never through vars:
+  //   ADMIN_TOKEN, SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS
+  // SMTP_PORT must be 465 or 587: Workers cannot open outbound connections
+  // on port 25.
+
+  "triggers": {
+    // Free plan allows 5 cron triggers per account. One daily sweep of expired
+    // verification tokens is all this needs.
+    "crons": ["17 4 * * *"]
+  },
+
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "keyzen",
+      "database_id": "REPLACE_WITH_D1_ID",
+      "migrations_dir": "migrations"
+    }
+  ],
+
+  "r2_buckets": [
+    {
+      "binding": "BUCKET",
+      "bucket_name": "keyzen-keys"
+    }
+  ],
+
+  "kv_namespaces": [
+    {
+      "binding": "CONFIG",
+      "id": "REPLACE_WITH_KV_ID"
+    }
+  ],
+
+  // A Custom Domain rather than a route: Cloudflare then provisions the DNS
+  // record and issues a certificate covering this exact hostname.
+  "routes": [
+    {
+      "pattern": "keyzen.zitzhen.cn",
+      "custom_domain": true
+    }
+  ]
+}
