@@ -73,6 +73,10 @@ The subject is lowercase, imperative, and has no trailing period. Keep it under
 **Scopes** name the part of the tree that changed: `pgp`, `worker`, `site`,
 `mail`, `db`, `ci`, `config`. Omit the scope when the change is repository-wide.
 
+For `ci`, `docs`, `test` and `chore`, the scope is free-form, because those
+changes need subdivision the fixed list cannot anticipate: `ci(commits)`,
+`docs(deploy)`, `test(e2e)`.
+
 ```
 feat(worker): refuse short key IDs with 404
 fix(mail): rebuild the session after STARTTLS

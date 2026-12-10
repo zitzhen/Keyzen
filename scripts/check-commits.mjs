@@ -77,7 +77,10 @@ for (const { hash, author, email, body } of commits) {
     if (!TYPES.includes(type)) {
       problems.push(`${where}: unknown type "${type}" (allowed: ${TYPES.join(', ')})`);
     }
-    if (scope && !SCOPES.has(scope)) {
+    // `ci`, `docs` and `test` cover areas that need arbitrary subdivision
+    // (ci(commits), docs(deploy), test(e2e)), so their scopes stay free-form.
+    const freeScopes = ['ci', 'docs', 'test', 'chore'];
+    if (scope && !SCOPES.has(scope) && !freeScopes.includes(type)) {
       problems.push(`${where}: unknown scope "${scope}" (allowed: ${[...SCOPES].join(', ')})`);
     }
     if (subject.length > MAX_SUBJECT) {
