@@ -201,6 +201,12 @@ Nothing in v1 requires it. The Paid plan would raise CPU to 30 seconds, grow D1
 to 10 GB per database, and allow public uploads with Durable Object based rate
 limiting.
 
+> **Do not set `limits.cpu_ms` while on the Free plan.** The deploy is rejected
+> with `CPU limits are not supported for the Free plan` (error 100328), and the
+> failure happens after the build succeeds, so it looks like a code problem. The
+> setting belongs only to paid accounts, and even there it restates a ceiling
+> rather than changing what the code can do.
+
 Email verification already works on the Free plan, because messages go through
 your own relay and do not consume Cloudflare's email quota.
 

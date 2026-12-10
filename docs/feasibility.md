@@ -122,8 +122,8 @@ Ordered by "most likely to blow up first":
 
 | Question | Options | Recommendation |
 |---|---|---|
-| Domain | `keys.example.com` or the root domain | a dedicated subdomain, so WKD can be kept separate from the main site |
-| Free tier or $5/month | run free first, upgrade on overage | start free, but leave the `limits` hooks in the code |
+| Domain | a subdomain or the root domain | the hostname users' addresses will use, since WKD is scoped to the email domain |
+| Free tier or $5/month | run free first, upgrade on overage | start free. Do **not** set `limits.cpu_ms`: the Free plan rejects a Worker that declares one (error 100328) |
 | Namespace | globally unique (like keys.openpgp.org) or multi-tenant | globally unique |
 | Upload policy | open / Turnstile required / email verification required | Turnstile + self-signatures only |
 | Third-party signatures | unsupported / separate API | separate API in the MVP, off by default |
