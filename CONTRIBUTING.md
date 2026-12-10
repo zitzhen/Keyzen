@@ -39,28 +39,63 @@ Requirements:
 
 | Job | Command | What it catches |
 |---|---|---|
+| commits | `node scripts/check-commits.mjs` | non-conventional subjects, missing DCO sign-off (pull requests only) |
 | tests | `npm test` | logic errors, and the real `gpg` and SMTP journeys |
 | build | `npm run build` | broken Astro page or config |
 | build guards | `node scripts/check-build.mjs` | missing pages, unexpected JS bundles, size budget regressions, `localhost` links |
 | worker | `wrangler deploy --dry-run` | binding mistakes, oversized bundle |
 
-Run `npm run check` locally to get all of it in one command.
+Run `npm run check` locally to get the test and build jobs in one command. The
+commit check runs separately so it can be scoped to your branch:
+
+```bash
+node scripts/check-commits.mjs origin/main..HEAD
+```
 
 ## Commit messages
 
-One commit does one thing. If a commit needs the word "and" in its subject, it is
-probably two commits.
-
-Use the imperative mood and describe the behaviour, not the file:
+Commits follow [Conventional Commits](https://www.conventionalcommits.org/):
 
 ```
-Fix pool reset when a key is re-imported
-Add WKD hash computation
-Refuse short key IDs with 404
+<type>(<scope>): <subject>
+
+<body>
+
+Signed-off-by: Your Name <you@example.com>
 ```
 
-The body should explain *why* when the reason is not obvious from the diff. For
+The subject is lowercase, imperative, and has no trailing period. Keep it under
+72 characters; the body wraps at 72.
+
+**Types in use:** `feat`, `fix`, `docs`, `test`, `ci`, `chore`, `refactor`,
+`perf`, `build`, `i18n`, `revert`.
+
+**Scopes** name the part of the tree that changed: `pgp`, `worker`, `site`,
+`mail`, `db`, `ci`. Omit the scope when the change is repository-wide.
+
+```
+feat(worker): refuse short key IDs with 404
+fix(mail): rebuild the session after STARTTLS
+docs: record the measured dirmngr behaviour
+test: cover the full import-to-search journey
+```
+
+One commit does one thing. If the subject needs the word "and", it is probably
+two commits. A commit should also stand on its own: it must build and its tests
+must pass in isolation, because `git bisect` depends on that.
+
+The body explains *why* when the reason is not obvious from the diff. For
 anything touching protocol behaviour, cite the evidence.
+
+### Sign-off
+
+Every commit carries a [Developer Certificate of Origin](https://developercertificate.org/)
+trailer. Use `git commit -s` to add it. The trailer must match the commit
+author. Commits without a valid `Signed-off-by` are rejected.
+
+```bash
+git commit -s -m "fix(mail): rebuild the session after STARTTLS"
+```
 
 ## Tests
 
