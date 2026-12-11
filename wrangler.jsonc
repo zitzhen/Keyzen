@@ -62,6 +62,20 @@
     "WKD_POLICY": "protocol-version: 1\nsubmission-address: keyzen-admin@keyzen.zitzhen.cn\n",
     "SITE_NAME": "Keyzen",
     "MAIL_FROM": "keyzen@zitzhen.cn",
+    // 465 is implicit TLS (SMTPS): the connection is encrypted from the first
+    // byte, so no STARTTLS exchange happens. src/mail.js picks the mode from
+    // this value alone, so a wrong number here fails the handshake rather than
+    // falling back to anything.
+    //
+    // This lives in vars, not secrets, because a port is configuration and not
+    // a credential. The posture is enforced at runtime: src/mail.js refuses to
+    // start a session unless host, port and sender are all present and the port
+    // is a real number, and it names the offending variable when it is not.
+    //
+    // Set SMTP_HOST, SMTP_USER and SMTP_PASS with `wrangler secret put`.
+    // Do not also create a secret called SMTP_PORT: one value defined twice is
+    // a question with no good answer.
+    "SMTP_PORT": "465",
     // v1 accepts no public submissions; see docs/v1-spec.md.
     "OPEN_UPLOAD": "0"
   },
