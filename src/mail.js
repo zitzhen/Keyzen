@@ -85,9 +85,45 @@ function b64(s) {
  * @param {object} cfg  { host, port, user, pass, from }
  * @param {object} mail { to, subject, text }
  */
+/**
+ * Validate the SMTP configuration before touching the network.
+ *
+ * Without this, a missing SMTP_PORT reached connect() as NaN and surfaced as
+ * "The value cannot be converted because it is not an integer." -- an error
+ * about integer conversion that says nothing about which variable is missing,
+ * and that arrives after the HTTP response has already returned 202.
+ *
+ * @param {object} cfg
+ * @throws {Error} naming the offending variable
+ */
+export function validateSmtpConfig(cfg) {
+  const missing = [];
+  if (!cfg.host) missing.push('SMTP_HOST');
+  if (!cfg.from) missing.push('MAIL_FROM');
+  if (missing.length > 0) {
+    throw new Error(`SMTP is not configured: ${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} not set`);
+  }
+
+  if (cfg.port === undefined || cfg.port === null || String(cfg.port).trim() === '') {
+    throw new Error('SMTP is not configured: SMTP_PORT is not set (expected 465 or 587)');
+  }
+
+  const port = Number(cfg.port);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error(
+      `SMTP_PORT must be a port number, got ${JSON.stringify(cfg.port)} ` +
+        '(expected 465 for implicit TLS or 587 for STARTTLS)'
+    );
+  }
+  if (port === 25) {
+    throw new Error('SMTP_PORT 25 is not usable: Workers cannot open outbound connections on port 25');
+  }
+  return port;
+}
+
 export async function sendMail(cfg, mail) {
   const { connect } = await sockets();
-  const port = Number(cfg.port);
+  const port = validateSmtpConfig(cfg);
   const implicitTls = port === 465;
   const socket = connect(
     { hostname: cfg.host, port },

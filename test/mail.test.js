@@ -91,3 +91,55 @@ test('verificationMail carries a usable link and does not leak the token hash', 
   assert.match(m.body ?? m.text, /vks\/v1\/verify\/tok_ABC-123/);
   assert.match(m.text, /24/);
 });
+
+// ---------------------------------------------------------------------------
+// Configuration validation.
+//
+// A missing SMTP_PORT used to reach connect() as NaN and surface as
+// "The value cannot be converted because it is not an integer." -- an error
+// about integer conversion that never mentions which variable is absent, and
+// that arrives after the HTTP response has already returned 202. These tests
+// pin the replacement messages.
+// ---------------------------------------------------------------------------
+
+import { validateSmtpConfig } from '../src/mail.js';
+
+const goodCfg = { host: 'smtp.example.com', port: '465', from: 'keyzen@example.com' };
+
+test('a complete configuration yields the numeric port', () => {
+  assert.equal(validateSmtpConfig(goodCfg), 465);
+  assert.equal(validateSmtpConfig({ ...goodCfg, port: '587' }), 587);
+  // Leading/trailing whitespace is a common paste artefact, not an error.
+  assert.equal(validateSmtpConfig({ ...goodCfg, port: ' 465 ' }), 465);
+});
+
+test('a missing port names SMTP_PORT rather than complaining about integers', () => {
+  for (const port of [undefined, null, '', '   ']) {
+    assert.throws(() => validateSmtpConfig({ ...goodCfg, port }), /SMTP_PORT is not set/);
+  }
+});
+
+test('a non-numeric port reports the value it received', () => {
+  assert.throws(
+    () => validateSmtpConfig({ ...goodCfg, port: 'smtp.example.com' }),
+    /SMTP_PORT must be a port number, got "smtp\.example\.com"/
+  );
+});
+
+test('port 25 is rejected with the platform reason', () => {
+  // Workers cannot open outbound connections on 25; failing here beats a
+  // confusing connect error at send time.
+  assert.throws(() => validateSmtpConfig({ ...goodCfg, port: '25' }), /port 25/);
+});
+
+test('missing host or sender is reported by name', () => {
+  assert.throws(() => validateSmtpConfig({ ...goodCfg, host: undefined }), /SMTP_HOST is not set/);
+  assert.throws(() => validateSmtpConfig({ ...goodCfg, from: undefined }), /MAIL_FROM is not set/);
+  assert.throws(() => validateSmtpConfig({}), /SMTP_HOST, MAIL_FROM/);
+});
+
+test('an out-of-range port is rejected', () => {
+  for (const port of ['0', '65536', '-1']) {
+    assert.throws(() => validateSmtpConfig({ ...goodCfg, port }), /SMTP_PORT must be a port number/);
+  }
+});
