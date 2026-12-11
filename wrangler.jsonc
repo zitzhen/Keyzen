@@ -61,7 +61,7 @@
   "vars": {
     "WKD_POLICY": "protocol-version: 1\nsubmission-address: keyzen-admin@keyzen.zitzhen.cn\n",
     "SITE_NAME": "Keyzen",
-    "MAIL_FROM": "noreply@keyzen.zitzhen.cn",
+    "MAIL_FROM": "keyzen@zitzhen.cn",
     // v1 accepts no public submissions; see docs/v1-spec.md.
     "OPEN_UPLOAD": "0"
   },
