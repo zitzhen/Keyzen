@@ -217,8 +217,9 @@ test('VKS by-fingerprint matches the HKP result', async () => {
 });
 
 test('VKS by-email and by-keyid resolve', async () => {
-  const { env } = fakeEnv();
+  const { env, db } = fakeEnv();
   await upload(env, RSA2);
+  publish(db); // by-email only answers for confirmed addresses
   for (const path of [
     `/vks/v1/by-email/${encodeURIComponent('rsa@keyzen.example')}`,
     `/vks/v1/by-keyid/${RSA_FPR.slice(-16)}`,

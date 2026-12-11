@@ -1,0 +1,361 @@
+---
+import Base from '../../layouts/Base.astro';
+
+const host = 'keyzen.zitzhen.cn';
+---
+
+<Base
+  title="Search keys"
+  description="Search this keyserver by fingerprint, key ID, name, or email address."
+>
+  <h1>Search keys</h1>
+  <p class="lede">
+    Find a key by fingerprint, key ID, name, or email address. The page asks the
+    same index GnuPG uses, so it shows exactly what
+    <code>gpg --search-keys</code> would.
+  </p>
+
+  <form id="search" class="kz-form" action="/search/" method="get" role="search">
+    <label for="q">Fingerprint, key ID, name, or email address</label>
+    <div class="kz-row">
+      <input
+        id="q"
+        name="q"
+        type="search"
+        required
+        autocomplete="off"
+        spellcheck="false"
+        placeholder={`alice@${host}`}
+      />
+      <button type="submit">Search</button>
+    </div>
+  </form>
+
+  <div id="result" role="status" aria-live="polite"></div>
+
+  <h2>What each kind of query finds</h2>
+  <table>
+    <thead>
+      <tr><th>You enter</th><th>Matches</th><th>Unverified keys</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Full fingerprint (40 or 64 hex digits, spaces allowed)</td>
+        <td>That exact key</td>
+        <td>Shown, and marked as unverified</td>
+      </tr>
+      <tr>
+        <td>Long key ID (16 hex digits)</td>
+        <td>The key with that key ID</td>
+        <td>Shown, and marked as unverified</td>
+      </tr>
+      <tr>
+        <td>Email address</td>
+        <td>Keys carrying that confirmed address exactly</td>
+        <td>Never shown</td>
+      </tr>
+      <tr>
+        <td>Anything else</td>
+        <td>Confirmed user IDs that contain those words</td>
+        <td>Never shown</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>
+    An <strong>unverified</strong> key is stored here, but nobody has confirmed any
+    address it claims. Anyone can put any name and address on a key, so treat what
+    it says about its owner as unproven. It shows up only when you already know
+    its fingerprint or key ID, which is how the owner gets it to you before
+    confirming. Name and address search never return it, because otherwise anyone
+    could fill those results with keys claiming someone else's address.
+  </p>
+  <p>
+    Only confirmed user IDs are listed. A verified key may carry more identities
+    that are still pending; they stay hidden until confirmed. Searches return at
+    most 21 keys, and 8-digit short key IDs are refused because they collide too
+    easily.
+  </p>
+
+  <script>
+    // Progressive enhancement: without JavaScript the form just reloads the
+    // page with ?q=, and the command-line instructions still apply.
+    import {
+      classifyQuery,
+      parseMrIndex,
+      describeAlgo,
+      groupFpr,
+      isoDate,
+    } from '../../scripts/mr-index.js';
+
+    const LIMIT = 21; // INDEX_LIMIT in src/store.js
+    const form = document.getElementById('search') as HTMLFormElement;
+    const input = document.getElementById('q') as HTMLInputElement;
+    const result = document.getElementById('result') as HTMLElement;
+
+    function el(tag: string, cls?: string, text?: string) {
+      const node = document.createElement(tag);
+      if (cls) node.className = cls;
+      if (text !== undefined) node.textContent = text;
+      return node;
+    }
+
+    function message(text: string, cls = 'kz-msg') {
+      result.replaceChildren(el('p', cls, text));
+    }
+
+    function badge(text: string, kind: string) {
+      return el('span', `kz-badge kz-badge-${kind}`, text);
+    }
+
+    function renderKey(k: ReturnType<typeof parseMrIndex>[number]) {
+      const card = el('article', k.verified ? 'kz-key' : 'kz-key kz-key-unverified');
+
+      const head = el('div', 'kz-key-head');
+      head.append(el('code', 'kz-fpr', groupFpr(k.fpr)));
+      const badges = el('span', 'kz-badges');
+      badges.append(k.verified ? badge('Verified', 'ok') : badge('Unverified', 'warn'));
+      if (k.revoked) badges.append(badge('Revoked', 'bad'));
+      if (k.expired) badges.append(badge('Expired', 'bad'));
+      head.append(badges);
+      card.append(head);
+
+      const meta = [describeAlgo(k.algo, k.bits)];
+      if (k.created) meta.push(`created ${isoDate(k.created)}`);
+      if (k.expires) meta.push(`${k.expired ? 'expired' : 'expires'} ${isoDate(k.expires)}`);
+      card.append(el('p', 'kz-meta', meta.join(' · ')));
+
+      if (k.verified) {
+        const list = el('ul', 'kz-uids');
+        for (const u of k.uids) {
+          const li = el('li');
+          li.append(el('span', '', u.uid));
+          if (u.revoked) li.append(' ', badge('Revoked', 'bad'));
+          else if (u.expired) li.append(' ', badge('Expired', 'bad'));
+          list.append(li);
+        }
+        card.append(list);
+      } else {
+        card.append(
+          el(
+            'p',
+            'kz-warn',
+            'No address on this key has been confirmed by its owner. Its user IDs are ' +
+              'not shown, and you should not rely on any identity the key claims until ' +
+              'you have checked the fingerprint with its owner.'
+          )
+        );
+      }
+
+      const cmd = el('pre');
+      cmd.append(el('code', '', `gpg --keyserver hkps://${location.hostname} --recv-keys ${k.fpr}`));
+      card.append(cmd);
+
+      const links = el('p', 'kz-links');
+      const dl = el('a', '', 'Download key') as HTMLAnchorElement;
+      dl.href = `/vks/v1/by-fingerprint/${k.fpr}`;
+      links.append(dl);
+      card.append(links);
+      return card;
+    }
+
+    function emptyText(kind: string) {
+      if (kind === 'fpr') return 'No key with that fingerprint is stored here.';
+      if (kind === 'keyid') return 'No key with that key ID is stored here.';
+      return (
+        'No verified key matches. Keys appear in name and address search only after ' +
+        'their owner confirms the address; if you know the fingerprint, search for that instead.'
+      );
+    }
+
+    async function run(raw: string) {
+      const { kind, query } = classifyQuery(raw);
+      if (kind === 'empty') {
+        result.replaceChildren();
+        return;
+      }
+      if (kind === 'unsupported') {
+        message(
+          query.length === 8
+            ? 'Short key IDs (8 hex digits) are not answered because they collide. ' +
+                'Use the full fingerprint or the 16-digit key ID.'
+            : '32-digit fingerprints belong to obsolete v3 keys, which are not supported.'
+        );
+        return;
+      }
+
+      message('Searching…');
+      try {
+        const res = await fetch(
+          `/pks/lookup?op=index&options=mr&search=${encodeURIComponent(query)}`
+        );
+        if (!res.ok) {
+          message(`Search failed (${res.status}).`, 'kz-msg kz-muted');
+          return;
+        }
+        const keys = parseMrIndex(await res.text());
+        if (keys.length === 0) {
+          message(emptyText(kind));
+          return;
+        }
+        const out: Node[] = [];
+        const summary =
+          keys.length >= LIMIT
+            ? `Showing the first ${LIMIT} keys. Narrow the search to see others.`
+            : `${keys.length} key${keys.length === 1 ? '' : 's'} found.`;
+        out.push(el('p', 'kz-msg', summary));
+        for (const k of keys) out.push(renderKey(k));
+        result.replaceChildren(...out);
+      } catch {
+        message('Network error while searching.', 'kz-msg kz-muted');
+      }
+    }
+
+    function syncUrl(q: string, push: boolean) {
+      const url = new URL(location.href);
+      if (q) url.searchParams.set('q', q);
+      else url.searchParams.delete('q');
+      if (url.href === location.href) return;
+      if (push) history.pushState(null, '', url);
+      else history.replaceState(null, '', url);
+    }
+
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const q = input.value.trim();
+      syncUrl(q, true);
+      run(q);
+    });
+
+    function fromUrl() {
+      const q = new URL(location.href).searchParams.get('q') || '';
+      input.value = q;
+      run(q);
+    }
+
+    window.addEventListener('popstate', fromUrl);
+    fromUrl();
+  </script>
+</Base>
+
+<style is:global>
+  .kz-form label {
+    display: block;
+    margin-bottom: 0.4rem;
+  }
+
+  .kz-row {
+    display: flex;
+    gap: 0.5rem;
+    margin-bottom: 1.5rem;
+  }
+
+  .kz-row input,
+  .kz-row button {
+    padding: 0.6rem 0.7rem;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--card);
+    color: var(--fg);
+    font: inherit;
+  }
+
+  .kz-row input {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .kz-row button {
+    padding: 0.55rem 1.1rem;
+    cursor: pointer;
+  }
+
+  .kz-muted {
+    color: var(--muted);
+  }
+
+  .kz-key {
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--card);
+    padding: 1rem 1.1rem 0.25rem;
+    margin: 0 0 1rem;
+  }
+
+  .kz-key-unverified {
+    border-color: #c98a12;
+    border-style: dashed;
+  }
+
+  .kz-key-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.5rem;
+  }
+
+  .kz-fpr {
+    font-size: 0.85rem;
+    word-break: break-all;
+  }
+
+  .kz-badges {
+    display: flex;
+    gap: 0.35rem;
+  }
+
+  .kz-badge {
+    display: inline-block;
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1;
+    padding: 0.3em 0.55em;
+    border-radius: 999px;
+    border: 1px solid currentColor;
+    white-space: nowrap;
+  }
+
+  .kz-badge-ok {
+    color: var(--accent);
+  }
+
+  .kz-badge-warn {
+    color: #a86c00;
+  }
+
+  .kz-badge-bad {
+    color: #b3261e;
+  }
+
+  .kz-meta {
+    color: var(--muted);
+    font-size: 0.85rem;
+  }
+
+  .kz-uids {
+    margin: 0 0 1rem;
+    word-break: break-word;
+  }
+
+  .kz-warn {
+    border-left: 3px solid #c98a12;
+    padding-left: 0.8rem;
+    font-size: 0.9rem;
+  }
+
+  .kz-links {
+    font-size: 0.9rem;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .kz-badge-warn {
+      color: #e0a83a;
+    }
+
+    .kz-badge-bad {
+      color: #f08a80;
+    }
+  }
+</style>

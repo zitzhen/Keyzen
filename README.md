@@ -66,7 +66,7 @@ src/                  Worker (deployed code)
   verify-email.js     token issue and redemption
   mail.js             SMTP client
 src/site/             Astro sources (build-time only)
-  pages/              index, docs, policy, verify
+  pages/              index, docs, policy, search, verify
 test/                 node --test suite
 migrations/           D1 schema
 docs/                 design and operations documentation
