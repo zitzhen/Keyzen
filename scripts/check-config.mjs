@@ -7,7 +7,8 @@
 // deploy. A dry run does not catch plan-dependent rejections, so it has to be
 // checked statically.
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 
 const problems = [];
 
@@ -67,6 +68,39 @@ if (Array.isArray(rwf)) {
     if (pattern === '/*' || pattern === '/') {
       problems.push(`assets.run_worker_first includes "${pattern}", which sends the whole site through the Worker`);
     }
+  }
+}
+
+// 5. D1 rejects SQL transaction control statements.
+//
+// D1 is built on Durable Objects and refuses BEGIN/COMMIT/SAVEPOINT through the
+// binding and the REST API: "To execute a transaction, please use the
+// state.storage.transaction() ... APIs instead". `d1 execute --file` already
+// wraps a file in one transaction, so these statements are both illegal and
+// redundant. Any .sql file we ship is subject to this.
+const TXN_RE = /^\s*(BEGIN|COMMIT|END|ROLLBACK|SAVEPOINT|RELEASE)\b/i;
+const sqlDirs = ['migrations', '.'];
+for (const dir of sqlDirs) {
+  let entries;
+  try {
+    entries = readdirSync(dir);
+  } catch {
+    continue;
+  }
+  for (const name of entries) {
+    if (!name.endsWith('.sql')) continue;
+    const path = join(dir, name);
+    const lines = readFileSync(path, 'utf8').split('\n');
+    lines.forEach((line, i) => {
+      // Ignore the inside of a -- comment.
+      const code = line.replace(/--.*$/, '');
+      if (TXN_RE.test(code)) {
+        problems.push(
+          `${path}:${i + 1}: SQL transaction control (${code.trim()}). ` +
+            'D1 rejects BEGIN/COMMIT; --file already runs in one transaction.'
+        );
+      }
+    });
   }
 }
 
