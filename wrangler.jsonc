@@ -87,7 +87,13 @@
     // Only the password is a secret: SMTP_PASS, via `wrangler secret put`.
     // Do not also create secrets named SMTP_HOST, SMTP_PORT or SMTP_USER: one
     // value defined twice is a question with no good answer.
-    "SMTP_PORT": "465"
+    "SMTP_PORT": "465",
+    // The Turnstile site key. Public by design, so it is fine here -- but note
+    // that `vars` are bound at upload time and the site is built before that, so
+    // this alone cannot configure the page. Astro reads the committed default in
+    // src/config.js; this entry exists so the Worker and the page agree on one
+    // source of truth and so `wrangler deploy --dry-run` shows the value.
+    "TURNSTILE_SITEKEY": "0x4AAAAAAGr_dp7FCJLatIZI"
     // Whether public submissions are accepted is not controlled by a flag here.
     // It follows from TURNSTILE_SECRET, which is a secret: with it set, uploads
     // are open and every submission must pass the challenge. Without it, every
