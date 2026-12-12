@@ -122,8 +122,11 @@ export function validateSmtpConfig(cfg) {
 }
 
 export async function sendMail(cfg, mail) {
-  const { connect } = await sockets();
+  // Validate before touching the runtime: a configuration mistake should be
+  // reported as one, not as a module-resolution failure that depends on
+  // whether `cloudflare:sockets` happens to be importable.
   const port = validateSmtpConfig(cfg);
+  const { connect } = await sockets();
   const implicitTls = port === 465;
   const socket = connect(
     { hostname: cfg.host, port },
