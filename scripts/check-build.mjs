@@ -86,7 +86,26 @@ if (files.includes(submitPath)) {
   }
 }
 
-// 5. No absolute localhost references: they only work in development and break
+// 5. The copy must not contradict the shipped feature.
+//
+// The submission page existed and worked while the homepage still said uploads
+// were not accepted. A visitor who stopped at the landing page would never learn
+// the feature was there, and nothing in the build caught the mismatch because
+// both pages were individually valid.
+const homePath = join(DIST, 'index.html');
+if (files.includes(homePath) && files.includes(submitPath)) {
+  const home = readFileSync(homePath, 'utf8');
+  if (/does not accept public uploads/i.test(home)) {
+    problems.push(
+      'index.html still says uploads are not accepted, but submit/index.html exists'
+    );
+  }
+  if (!/href="\/submit\//.test(home)) {
+    problems.push('index.html does not link to the submission page that exists');
+  }
+}
+
+// 6. No absolute localhost references: they only work in development and break
 //    once the Worker serves the site.
 for (const f of files.filter((f) => f.endsWith('.html'))) {
   const html = readFileSync(f, 'utf8');
