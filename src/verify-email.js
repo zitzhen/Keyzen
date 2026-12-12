@@ -118,13 +118,61 @@ export async function requestVerify(env, { fpr, email, ip, origin, ctx }) {
     pass: env.SMTP_PASS,
     from: env.MAIL_FROM,
   };
-  const job = sendMail(cfg, mail).catch((e) => {
-    console.error('verify mail failed:', e && e.message);
-  });
+
+  const job = deliver(env, { cfg, mail, fpr, addr });
   if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(job);
   else await job;
 
   return { status: 'queued' };
+}
+
+/**
+ * Send one message and record the outcome.
+ *
+ * Two things happen for every attempt: the mail is sent, and a row is written
+ * to mail_log. The log write is the point -- without it, a failure only exists
+ * in a console line that requires an authenticated log tail to read, which is
+ * exactly the situation that made "I never got the email" undiagnosable.
+ *
+ * The log write never throws: losing an audit row must not turn a delivered
+ * message into a reported failure.
+ */
+async function deliver(env, { cfg, mail, fpr, addr }) {
+  const started = Date.now();
+  let ok = 0;
+  let error = null;
+  try {
+    await sendMail(cfg, mail);
+    ok = 1;
+  } catch (e) {
+    error = (e && e.message) || String(e);
+    console.error('verify mail failed:', error);
+  }
+  const duration = ok ? Date.now() - started : null;
+
+  try {
+    await env.DB.prepare(
+      `INSERT INTO mail_log (at, to_addr, fpr, ok, error, smtp_host, smtp_port, duration_ms)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`
+    )
+      .bind(
+        now(),
+        addr,
+        fpr,
+        ok,
+        error,
+        cfg.host || null,
+        Number.isFinite(Number(cfg.port)) ? Number(cfg.port) : null,
+        duration
+      )
+      .run();
+  } catch (logErr) {
+    // A missing migration must not silently swallow the send result, so this
+    // is logged separately from the delivery failure.
+    console.error('mail_log write failed:', logErr && logErr.message);
+  }
+
+  return { ok: ok === 1, error };
 }
 
 /**
