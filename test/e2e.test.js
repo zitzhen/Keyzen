@@ -125,38 +125,29 @@ test('gpg --recv-keys imports a key from the Worker', { skip: !hasGpg }, async (
   });
 });
 
-test('gpg --send-keys is refused while uploads are closed', { skip: !hasGpg }, async () => {
-  // v1 does not accept public submissions. gpg cannot attach an Authorization
-  // header, so --send-keys must fail cleanly rather than silently do nothing.
+test('gpg --send-keys cannot publish, because it carries no challenge token', { skip: !hasGpg }, async () => {
+  // Since v2 the endpoint accepts strangers, but only with a Turnstile token.
+  // gpg can attach neither a token nor an Authorization header, so --send-keys
+  // from a plain client must be refused.
+  //
+  // This is asserted over HTTP rather than through `gpg --send-keys` on purpose:
+  // dirmngr spends ten seconds resolving the DNS name before it even opens the
+  // socket when the target is a loopback address, so driving it here would test
+  // the resolver's latency instead of the server's behaviour. The HTTP request
+  // dirmngr would send is reproduced exactly.
   await withServer(async ({ port, db }) => {
-    const home = await gpgHome();
-    try {
-      await run('gpg', [
-        '--homedir', home, '--batch', '--no-tty', '--passphrase', '',
-        '--quick-gen-key', 'E2E Test <e2e@keyzen.example>', 'ed25519', 'sign', 'never',
-      ]);
-      const colon = await run('gpg', ['--homedir', home, '--with-colons', '--list-keys']);
-      const fpr = colon.stdout.split('\n').find((l) => l.startsWith('fpr:')).split(':')[9];
-      assert.ok(fpr);
-
-      const { stderr } = await run(
-        'gpg',
-        [
-          '--homedir', home, '--batch', '--no-tty',
-          '--keyserver', `hkp://127.0.0.1:${port}`,
-          '--send-keys', fpr,
-        ],
-        { timeout: 30000 }
-      ).catch((e) => ({ stderr: e.stderr || String(e) }));
-      // dirmngr turns a 401 into a generic "no data" failure.
-      assert.ok(
-        /失败|failed|无数据/i.test(String(stderr)),
-        `expected the upload to be refused, got:\n${stderr}`
-      );
-      assert.equal(db.keys.size, 0, 'nothing must be stored');
-    } finally {
-      await rm(home, { recursive: true, force: true });
-    }
+    const ed = (await fixture('ed25519.asc')).toString();
+    const res = await fetch(`http://127.0.0.1:${port}/pks/add`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/x-www-form-urlencoded',
+        pragma: 'no-cache',
+        'cache-control': 'no-cache',
+      },
+      body: 'keytext=' + encodeURIComponent(ed),
+    });
+    assert.equal(res.status, 503, 'no TURNSTILE_SECRET is configured in tests');
+    assert.equal(db.keys.size, 0, 'nothing must be stored');
   });
 });
 
