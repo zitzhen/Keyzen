@@ -216,8 +216,44 @@ your own relay and do not consume Cloudflare's email quota.
 |---|---|
 | Follow logs | `npx wrangler tail` |
 | Inspect uploads | `npx wrangler d1 execute keyzen --remote --command "SELECT * FROM uploads ORDER BY at DESC LIMIT 20"` |
+| **Inspect mail delivery** | see below |
 | Back up the index | `npx wrangler d1 export keyzen --remote --output backup.sql` |
 | Sweep tokens now | the daily cron runs at 04:17 UTC; trigger manually with `wrangler dev --test-scheduled` |
 
 R2 objects are content-addressed and immutable, so they never need rewriting;
 only D1 needs a backup strategy.
+
+### Diagnosing "I never got the verification email"
+
+Every send attempt writes a row to `mail_log`, whether it succeeded or not. This
+exists because the HTTP layer cannot tell the difference: `POST
+/vks/v1/request-verify` returns `202 queued` the moment the request is accepted,
+and delivery happens afterwards inside `ctx.waitUntil()`.
+
+```bash
+npx wrangler d1 execute keyzen --remote --command \
+  "SELECT datetime(at,'unixepoch') AS t, to_addr, ok, error, smtp_host, smtp_port
+     FROM mail_log ORDER BY at DESC LIMIT 20"
+```
+
+Reading the result:
+
+| `ok` | `error` | Meaning |
+|---|---|---|
+| 1 | NULL | Accepted by the relay. If the message is still missing, the problem is downstream: spam folder, SPF/DKIM/DMARC, or the recipient refusing it |
+| 0 | `SMTP is not configured: ...` | A variable is missing; the message names it |
+| 0 | `SMTP_PORT must be a port number, ...` | The port has a non-numeric value |
+| 0 | `... returned 535` | Credentials rejected |
+| 0 | `STARTTLS returned 502` | The relay does not offer STARTTLS on that port |
+| 0 | `cannot connect` | Wrong host, or the network path is blocked |
+
+For one address:
+
+```bash
+npx wrangler d1 execute keyzen --remote --command \
+  "SELECT datetime(at,'unixepoch') AS t, ok, error FROM mail_log
+    WHERE to_addr = 'you@example.org' ORDER BY at DESC LIMIT 10"
+```
+
+The table has no foreign key to `keys`, so the history survives a key being
+re-imported or removed.
