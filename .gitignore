@@ -10,6 +10,12 @@ dist/
 # Local secrets for `wrangler dev`. Never commit this.
 .dev.vars
 
+# Local build-time environment. Astro reads PUBLIC_* from here, and the file is
+# the natural place someone would also put a secret by mistake.
+.env
+.env.*
+!.env.example
+
 # Local npm cache used in sandboxed environments.
 .npmcache/
 
