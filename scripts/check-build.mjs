@@ -66,7 +66,27 @@ if (total > MAX_TOTAL_BYTES) {
   problems.push(`total output is ${(total / 1024).toFixed(0)} KiB (limit ${MAX_TOTAL_BYTES / 1024} KiB)`);
 }
 
-// 4. No absolute localhost references: they only work in development and break
+// 4. The submission page must be in one of two consistent states: either the
+//    Turnstile widget is rendered with a site key, or the page explicitly says
+//    uploads are closed. A half-configured build -- widget script loaded with an
+//    empty key -- produces a form that can never be submitted.
+const submitPath = join(DIST, 'submit/index.html');
+if (files.includes(submitPath)) {
+  const html = readFileSync(submitPath, 'utf8');
+  const hasWidget = /data-sitekey=""/.test(html) || /data-sitekey="\s*"/.test(html);
+  const saysClosed = /Uploads are not open/i.test(html);
+  if (hasWidget) {
+    problems.push('submit/index.html renders a Turnstile widget with an empty site key');
+  }
+  if (!saysClosed && !/data-sitekey="0x[^"]+"/.test(html)) {
+    problems.push(
+      'submit/index.html neither carries a site key nor says uploads are closed; ' +
+        'set PUBLIC_TURNSTILE_SITEKEY or build without it deliberately'
+    );
+  }
+}
+
+// 5. No absolute localhost references: they only work in development and break
 //    once the Worker serves the site.
 for (const f of files.filter((f) => f.endsWith('.html'))) {
   const html = readFileSync(f, 'utf8');
