@@ -117,6 +117,59 @@ for (const f of files.filter((f) => f.endsWith('.html'))) {
   }
 }
 
+// 7. Branding must actually be wired up.
+//
+// Every one of these files is referenced from the layout, and a missing or
+// renamed asset does not break the build -- it produces a page that renders
+// fine with a blank tab and a broken logo. That is exactly the class of failure
+// this script exists to catch, so check the references, not just the files.
+const BRAND_ASSETS = [
+  'favicon.svg',
+  'favicon.ico',
+  'favicon-32.png',
+  'favicon-16.png',
+  'apple-touch-icon.png',
+  'logo/logo-on-light.png',
+  'logo/logo-on-dark.png',
+  'og-image.jpg',
+];
+for (const asset of BRAND_ASSETS) {
+  if (!files.includes(join(DIST, asset))) problems.push(`missing brand asset: ${asset}`);
+}
+
+// The homepage shows the lockup instead of a text h1, so the two variants and
+// the <picture> that switches between them are what makes it legible in both
+// themes. A single variant would be invisible in one of them.
+if (files.includes(homePath)) {
+  const home = readFileSync(homePath, 'utf8');
+  for (const variant of ['logo/logo-on-light.png', 'logo/logo-on-dark.png']) {
+    if (!home.includes(variant)) problems.push(`index.html does not reference ${variant}`);
+  }
+  if (!/<picture[\s\S]{0,400}?prefers-color-scheme/.test(home)) {
+    problems.push('index.html logo has no prefers-color-scheme <source>');
+  }
+  // The mark is an image now; without alt text the page has no accessible name
+  // for it, and the h1 would be an empty heading to a screen reader.
+  if (!/<h1[^>]*>[\s\S]{0,400}?alt="[^"]+"/.test(home)) {
+    problems.push('index.html hero heading has no alt text on the logo');
+  }
+}
+
+// 8. The tab icon must stay transparent. A white mark on a white plate is
+//    invisible in a light tab strip, and an opaque icon would hide the browser's
+//    own background in dark mode -- the whole reason the transparent artwork is
+//    the one used here.
+const svgIcon = join(DIST, 'favicon.svg');
+if (files.includes(svgIcon)) {
+  const svg = readFileSync(svgIcon, 'utf8');
+  if (!/prefers-color-scheme/.test(svg)) {
+    problems.push('favicon.svg does not adapt to the colour scheme');
+  }
+  if (!/base64,/.test(svg)) {
+    problems.push('favicon.svg carries no image data');
+  }
+}
+
 notes.push(`${files.length} files, ${(total / 1024).toFixed(0)} KiB total`);
 
 if (problems.length > 0) {
