@@ -52,53 +52,134 @@ const host = 'keyzen.zitzhen.cn';
   <script>
     // Progressive enhancement: the page is fully readable without this script.
     // Kept dependency-free and small so the site ships no framework.
+    //
+    // The lookup uses the HKP machine-readable index rather than
+    // /vks/v1/by-email. That endpoint returns the key itself: a binary OpenPGP
+    // packet stream starting with 0x99, which is not text, so decoding it as a
+    // string produced mojibake. The index answers the actual question ("is this
+    // address published, and under which fingerprint") in plain text.
     const form = document.getElementById('lookup');
     const result = document.getElementById('result');
 
+    /** Replace the result area with a single message. */
     function render(text, isError = false) {
-      result.innerHTML = '';
+      result.replaceChildren();
       const p = document.createElement('p');
       p.textContent = text;
       if (isError) p.style.color = 'var(--muted)';
       result.append(p);
     }
 
+    /**
+     * Parse the machine-readable index (draft-shaw §5.2).
+     * Returns one entry per key: { fpr, algo, bits, created, expires, uids }.
+     */
+    function parseIndex(text) {
+      const keys = [];
+      let current = null;
+      for (const raw of text.split('\n')) {
+        const line = raw.trim();
+        if (!line || line.startsWith('info:')) continue;
+        const f = line.split(':');
+        if (f[0] === 'pub') {
+          current = {
+            fpr: f[1],
+            algo: Number(f[2]),
+            bits: Number(f[3]),
+            created: Number(f[4]) || 0,
+            expires: Number(f[5]) || 0,
+            uids: [],
+          };
+          keys.push(current);
+        } else if (f[0] === 'uid' && current) {
+          // Percent-escaped per the spec; decodeURIComponent throws on a lone
+          // '%', which a malformed server could send, so fall back to the raw.
+          let uid = f[1];
+          try {
+            uid = decodeURIComponent(uid);
+          } catch {
+            /* keep the escaped form */
+          }
+          current.uids.push(uid);
+        }
+      }
+      return keys;
+    }
+
+    const ALGOS = {
+      1: 'RSA', 2: 'RSA', 3: 'RSA', 16: 'ElGamal', 17: 'DSA',
+      18: 'ECDH', 19: 'ECDSA', 20: 'ElGamal', 22: 'EdDSA',
+    };
+
+    function formatDate(unix) {
+      if (!unix) return null;
+      return new Date(unix * 1000).toISOString().slice(0, 10);
+    }
+
+    /** Build the result card for one key. */
+    function renderKey(key) {
+      const wrap = document.createElement('div');
+      wrap.style.cssText = 'border:1px solid var(--line);border-radius:10px;padding:1rem 1.1rem;margin:1rem 0';
+
+      const title = document.createElement('p');
+      title.style.margin = '0 0 .6rem';
+      title.textContent = 'A key is published for this address.';
+      wrap.append(title);
+
+      const dl = document.createElement('dl');
+      dl.style.cssText = 'margin:0;display:grid;grid-template-columns:auto 1fr;gap:.35rem .9rem;font-size:.9rem';
+
+      const add = (label, value) => {
+        const dt = document.createElement('dt');
+        dt.textContent = label;
+        dt.style.color = 'var(--muted)';
+        const dd = document.createElement('dd');
+        dd.style.margin = '0';
+        dd.textContent = value;
+        dl.append(dt, dd);
+      };
+
+      add('Fingerprint', key.fpr.match(/.{1,4}/g).join(' '));
+      add('Type', `${key.bits} bit ${ALGOS[key.algo] || `algorithm ${key.algo}`}`);
+      if (key.created) add('Created', formatDate(key.created));
+      add('Expires', key.expires ? formatDate(key.expires) : 'never');
+      if (key.uids.length) add('User ID', key.uids.join('\n'));
+      wrap.append(dl);
+
+      const hint = document.createElement('p');
+      hint.style.cssText = 'margin:.9rem 0 0;font-size:.9rem';
+      hint.append('Fetch it with: ');
+      const pre = document.createElement('pre');
+      pre.style.margin = '.4rem 0 0';
+      const code = document.createElement('code');
+      code.textContent = `gpg --keyserver hkps://${location.hostname} --recv-keys 0x${key.fpr}`;
+      pre.append(code);
+      hint.append(pre);
+      wrap.append(hint);
+
+      return wrap;
+    }
+
     form?.addEventListener('submit', async (event) => {
       event.preventDefault();
-      const addr = (document.getElementById('addr') as HTMLInputElement).value.trim();
+      const input = document.getElementById('addr');
+      const addr = input.value.trim();
       if (!addr) return;
 
       render('Checking…');
       try {
-        const res = await fetch(`/vks/v1/by-email/${encodeURIComponent(addr)}`);
-        if (res.status === 404) {
-          render('No published key for that address.');
-          return;
-        }
+        const url = `/pks/lookup?op=index&options=mr&search=${encodeURIComponent(addr)}`;
+        const res = await fetch(url);
         if (!res.ok) {
           render(`Lookup failed (${res.status}).`, true);
           return;
         }
-        const text = await res.text();
-        const fpr = text
-          .split('\n')
-          .map((l) => l.trim())
-          .find((l) => l && !l.startsWith('-----') && !l.includes(': '));
-
-        const wrap = document.createElement('div');
-        const heading = document.createElement('p');
-        heading.textContent = 'A key is published for this address.';
-        wrap.append(heading);
-        if (fpr) {
-          const hint = document.createElement('p');
-          hint.append('Verify it with: ');
-          const code = document.createElement('code');
-          code.textContent = `gpg --keyserver hkps://${location.hostname} --recv-keys 0x${fpr}`;
-          hint.append(code);
-          wrap.append(hint);
+        const keys = parseIndex(await res.text());
+        if (keys.length === 0) {
+          render('No published key for that address.');
+          return;
         }
-        result.innerHTML = '';
-        result.append(wrap);
+        result.replaceChildren(...keys.map(renderKey));
       } catch {
         render('Network error while looking that up.', true);
       }
