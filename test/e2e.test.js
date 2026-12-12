@@ -174,7 +174,11 @@ test('an admin-authenticated upload does land in the store', async () => {
   });
 });
 
-test('an unauthenticated upload is rejected with 401', async () => {
+test('an unauthenticated upload is refused, not silently stored', async () => {
+  // Since v2 the endpoint is open to the public, so a missing bearer token no
+  // longer means 401: it means the caller must pass Turnstile. With no
+  // TURNSTILE_SECRET configured the server refuses outright rather than falling
+  // back to accepting anonymous uploads.
   await withServer(async ({ port, db }) => {
     const ed = (await fixture('ed25519.asc')).toString();
     for (const url of ['/pks/add', '/vks/v1/upload']) {
@@ -183,9 +187,10 @@ test('an unauthenticated upload is rejected with 401', async () => {
         headers: { 'content-type': 'application/x-www-form-urlencoded' },
         body: 'keytext=' + encodeURIComponent(ed),
       });
-      assert.equal(res.status, 401, url);
+      assert.equal(res.status, 503, url);
+      assert.match(await res.text(), /not open/i);
     }
-    assert.equal(db.keys.size, 0);
+    assert.equal(db.keys.size, 0, 'nothing may be stored');
   });
 });
 

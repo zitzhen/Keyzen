@@ -21,6 +21,7 @@ export class FakeD1 {
     this.verifyTokens = [];
     this.verifyRequests = [];
     this.mailLog = [];
+    this.uploadQuota = [];
   }
 
   prepare(sql) {
@@ -62,6 +63,10 @@ export class FakeD1 {
     }
     if (text.startsWith('SELECT key_fpr, email, expires_at, used_at, attempts FROM verify_tokens')) {
       return this.verifyTokens.find((t) => t.token_hash === a[0]) || null;
+    }
+    if (text.startsWith('SELECT COALESCE(SUM(accepted),0) AS n FROM upload_quota')) {
+      const hits = this.uploadQuota.filter((r) => r.ip_key === a[0] && r.at > a[1]);
+      return { n: hits.reduce((n, r) => n + r.accepted, 0) };
     }
     if (text.startsWith('SELECT COUNT(*) AS n FROM verify_requests WHERE ip_hash = ?1')) {
       const hits = this.verifyRequests.filter((r) => r.ip_hash === a[0] && r.at > a[1]);
@@ -220,6 +225,11 @@ export class FakeD1 {
     if (text.startsWith('INSERT INTO verify_tokens')) {
       const [token_hash, key_fpr, email, created_at, expires_at] = a;
       this.verifyTokens.push({ token_hash, key_fpr, email, created_at, expires_at, used_at: null, attempts: 0 });
+      return;
+    }
+    if (text.startsWith('INSERT INTO upload_quota')) {
+      const [ip_key, at, fpr, accepted] = a;
+      this.uploadQuota.push({ ip_key, at, fpr, accepted });
       return;
     }
     if (text.startsWith('INSERT INTO mail_log')) {
