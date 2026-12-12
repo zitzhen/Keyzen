@@ -21,6 +21,8 @@ import {
   PacketError,
 } from './openpgp.js';
 import { verifyKey } from './verify.js';
+import { verifyTurnstile } from './turnstile.js';
+import { requestVerify } from './verify-email.js';
 
 const MAX_BODY = 1024 * 1024; // 1 MiB, whole request
 const MAX_KEY = 512 * 1024; // 512 KiB, one transferable key
@@ -28,6 +30,10 @@ const MAX_KEYS_PER_UPLOAD = 16;
 const MAX_PACKETS = 4096;
 const MAX_UIDS = 64;
 const INDEX_LIMIT = 21; // return at most this many, per HKP convention
+// Public submissions are capped per network. Five per hour is generous for a
+// person moving a few keys and far too tight for anyone building a corpus.
+const MAX_UPLOADS_PER_HOUR = 5;
+const UPLOAD_WINDOW_SECONDS = 3600;
 
 const CT_KEYS = 'application/pgp-keys';
 const CT_TEXT = 'text/plain; charset=utf-8';
@@ -101,6 +107,25 @@ async function ipHash(request) {
 
 function now() {
   return Math.floor(Date.now() / 1000);
+}
+
+/**
+ * Constant-time comparison so a token cannot be guessed one byte at a time.
+ */
+function safeEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+/** True when the request carries the operator's bearer token. */
+async function isValidAdmin(request, env) {
+  const expected = env.ADMIN_TOKEN;
+  if (!expected) return false;
+  const header = request.headers.get('authorization') || '';
+  const given = header.startsWith('Bearer ') ? header.slice(7) : '';
+  return safeEqual(given, expected);
 }
 
 /** Normalize a UID for search: lowercase, collapse runs of whitespace. */
@@ -226,6 +251,30 @@ export class Store {
         return r;
       });
     return rows.results.map((r) => r.fpr);
+  }
+
+  /**
+   * How many submissions this network has landed in the current window.
+   *
+   * Counts only accepted material, not attempts: a client that posts garbage
+   * should not burn its allowance for a key it never stored.
+   */
+  async uploadsUsed(ip, windowStart) {
+    if (!ip) return 0;
+    const row = await this.db
+      .prepare('SELECT COALESCE(SUM(accepted),0) AS n FROM upload_quota WHERE ip_key = ?1 AND at > ?2')
+      .bind(ip, windowStart)
+      .first();
+    return row ? Number(row.n) || 0 : 0;
+  }
+
+  /** Record an accepted submission against the network's allowance. */
+  async noteUpload(ip, fpr, accepted) {
+    if (!ip || accepted <= 0) return;
+    await this.db
+      .prepare('INSERT INTO upload_quota (ip_key, at, fpr, accepted) VALUES (?1, ?2, ?3, ?4)')
+      .bind(ip, now(), fpr, accepted)
+      .run();
   }
 
   /**
@@ -534,24 +583,71 @@ export async function handleLookup(request, env, url, storeOverride) {
   return text('Operation not implemented\n', 501);
 }
 
-export async function handleAdd(request, env, storeOverride) {
+/**
+ * Accept one submission.
+ *
+ * Three gates, in order of cost:
+ *   1. size and shape, before parsing anything
+ *   2. the per-network quota, which is a few D1 reads
+ *   3. Turnstile, the only one that costs a network round trip
+ *
+ * Ordering by cost matters here: a flood of oversized or over-quota requests is
+ * rejected without ever reaching Cloudflare's Siteverify endpoint, so the
+ * service's own limits absorb the cheap attacks and Turnstile handles the rest.
+ *
+ * On success every key is stored as `pending` and a verification message is
+ * sent for each user ID. Publication still waits for the address owner.
+ */
+export async function handleAdd(request, env, storeOverride, ctx) {
   const len = Number(request.headers.get('content-length') || 0);
   if (len > MAX_BODY) return text('Request too large\n', 413);
 
+  const store = storeOverride || new Store(env);
+  const ip = await ipHash(request);
+  const admin = storeOverride ? true : await isValidAdmin(request, env);
+
   const ct = (request.headers.get('content-type') || '').toLowerCase();
   let keyText;
+  let turnstileToken = null;
   if (ct.includes('application/x-www-form-urlencoded')) {
     const body = await request.formData();
     keyText = body.get('keytext');
+    turnstileToken = body.get('cf-turnstile-response');
   } else if (ct.includes('application/json')) {
     const body = await request.json();
     keyText = body.keytext;
+    turnstileToken = body['cf-turnstile-response'] ?? body.turnstileToken ?? null;
   } else {
     // Accept bare armored bodies too; some clients do this.
     keyText = await request.text();
   }
   if (typeof keyText !== 'string' || !keyText.includes('-----BEGIN PGP')) {
     return text('Missing keytext\n', 400);
+  }
+
+  // The operator is exempt: they have the token, they are not a stranger, and
+  // requiring them to solve a challenge for a command-line import is pointless.
+  if (!admin) {
+    const used = await store.uploadsUsed(ip, now() - UPLOAD_WINDOW_SECONDS);
+    if (used >= MAX_UPLOADS_PER_HOUR) {
+      return text(
+        `Upload limit reached: ${MAX_UPLOADS_PER_HOUR} per hour. Try again later.\n`,
+        429,
+        { 'retry-after': String(UPLOAD_WINDOW_SECONDS) }
+      );
+    }
+
+    const verdict = await verifyTurnstile(env, {
+      token: turnstileToken,
+      remoteip: request.headers.get('cf-connecting-ip') || undefined,
+    });
+    if (!verdict.ok) {
+      const msg =
+        verdict.reason === 'turnstile-not-configured'
+          ? 'Uploads are not open on this server yet.\n'
+          : `Verification challenge failed (${verdict.reason}). Reload the page and try again.\n`;
+      return text(msg, verdict.reason === 'turnstile-not-configured' ? 503 : 400);
+    }
   }
 
   let prepared;
@@ -562,11 +658,30 @@ export async function handleAdd(request, env, storeOverride) {
     throw e;
   }
 
-  const store = storeOverride || new Store(env);
-  const ip = await ipHash(request);
   const results = [];
   for (const { buf, parsed } of prepared) {
     results.push(await store.upsert(buf, parsed, { ip }));
+  }
+
+  const accepted = results.filter((r) => r.status === 'inserted' || r.status === 'updated').length;
+  if (!admin && accepted > 0) {
+    await store.noteUpload(ip, results.find((r) => r.status !== 'duplicate')?.fpr ?? null, accepted);
+  }
+
+  // Ask every address on the key to confirm. This is what makes the submission
+  // matter: without it the key sits in `pending` and is only reachable by
+  // fingerprint.
+  if (!admin) {
+    const origin = new URL(request.url).origin;
+    for (const { parsed } of prepared) {
+      for (const uid of parsed.uids) {
+        const email = extractEmail(uid.uid);
+        if (!email) continue;
+        const job = requestVerify(env, { fpr: parsed.fpr, email, ip, origin, ctx });
+        if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(job.catch(() => {}));
+        else await job.catch(() => {});
+      }
+    }
   }
 
   const counts = results.reduce((acc, r) => {

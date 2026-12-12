@@ -32,13 +32,12 @@ export default {
         return await handleLookup(request, env, url);
       }
 
-      // v1 does not accept public submissions. Both HKP and VKS uploads require
-      // the admin bearer token. Flip env.OPEN_UPLOAD to '1' to relax this later.
       if (pathname === '/pks/add') {
         if (request.method !== 'POST') return methodNotAllowed('POST');
-        const denied = await requireAdminOrOpen(request, env);
-        if (denied) return denied;
-        return await handleAdd(request, env);
+        // handleAdd decides what a caller may do: the operator's bearer token
+        // bypasses the challenge, everyone else must pass Turnstile and stay
+        // inside the per-network quota.
+        return await handleAdd(request, env, undefined, ctx);
       }
 
       if (pathname.startsWith('/vks/v1/')) {
@@ -115,9 +114,7 @@ async function handleVks(request, env, url, ctx) {
 
   if (path === 'upload') {
     if (request.method !== 'POST') return methodNotAllowed('POST');
-    const denied = await requireAdminOrOpen(request, env);
-    if (denied) return denied;
-    return await handleAdd(request, env);
+    return await handleAdd(request, env, undefined, ctx);
   }
 
   // Email verification: issue a token, then redeem it.
@@ -272,15 +269,6 @@ async function requireAdmin(request, env) {
     });
   }
   return null;
-}
-
-/**
- * v1 accepts submissions only from the admin. Set env.OPEN_UPLOAD='1' to allow
- * public uploads (re-enabling the abuse surface described in docs/v1-scope.md).
- */
-async function requireAdminOrOpen(request, env) {
-  if (env.OPEN_UPLOAD === '1') return null;
-  return requireAdmin(request, env);
 }
 
 async function handleAdmin(request, env, url) {

@@ -1,0 +1,183 @@
+---
+import Base from '../../layouts/Base.astro';
+
+const host = 'keyzen.zitzhen.cn';
+// Public key used by the widget. A test key is used when the real one is not
+// configured yet, so the page still renders during development.
+const sitekey = import.meta.env.PUBLIC_TURNSTILE_SITEKEY ?? '';
+---
+
+<Base
+  title="Submit a key"
+  description="Publish an OpenPGP public key. Every address on the key has to confirm before it becomes discoverable."
+>
+  <h1>Submit a key</h1>
+  <p class="lede">
+    Paste an armored public key. It is stored immediately but stays out of search
+    until each address on it confirms by email.
+  </p>
+
+  <div class="note">
+    A key becomes findable by name or address only after its owner confirms.
+    Until then it can still be fetched by fingerprint, so <code>gpg
+    --recv-keys</code> works the moment you submit.
+  </div>
+
+  <form id="submit" novalidate>
+    <label for="keytext">Armored public key</label>
+    <p>
+      <textarea
+        id="keytext"
+        name="keytext"
+        rows="10"
+        spellcheck="false"
+        required
+        placeholder="-----BEGIN PGP PUBLIC KEY BLOCK-----"
+        style="width:100%;font-family:ui-monospace,monospace;font-size:.8rem;padding:.7rem;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg)"
+      ></textarea>
+    </p>
+
+    {sitekey ? (
+      <p>
+        <div
+          class="cf-turnstile"
+          data-sitekey={sitekey}
+          data-theme="auto"
+          data-callback="onTurnstileDone"
+        />
+      </p>
+    ) : (
+      <p class="note">
+        Uploads are not open on this deployment yet.
+      </p>
+    )}
+
+    <p>
+      <button
+        id="go"
+        type="submit"
+        style="padding:.55rem 1.1rem;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);font:inherit;cursor:pointer"
+      >
+        Submit
+      </button>
+    </p>
+  </form>
+
+  <div id="result" role="status" aria-live="polite"></div>
+
+  <h2>What happens next</h2>
+  <ol>
+    <li>The key is parsed and its self-signature is verified.</li>
+    <li>Each address on it receives a confirmation message.</li>
+    <li>
+      Opening the link marks that address verified, which makes it searchable and
+      publishes it to WKD.
+    </li>
+  </ol>
+
+  <p>
+    Addresses confirm independently. Receiving mail at one does not publish the
+    others on the same key, which is deliberate: it prevents one person from
+    vouching for another's address.
+  </p>
+
+  <h2>Limits</h2>
+  <ul>
+    <li>512 KiB per key, 1 MiB per request.</li>
+    <li>Five submissions per network per hour.</li>
+    <li>Up to 64 user IDs per key.</li>
+    <li>Only self-signatures are kept; third-party signatures are discarded.</li>
+  </ul>
+
+  <script is:inline define:vars={{ sitekey }}>
+    // Turnstile must be loaded before the widget can render. It is only fetched
+    // when a site key exists, so a deployment without uploads open makes no
+    // third-party request at all.
+    if (sitekey) {
+      const s = document.createElement('script');
+      s.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js';
+      s.async = true;
+      s.defer = true;
+      document.head.appendChild(s);
+    }
+
+    // Callback the widget invokes once the visitor has a token.
+    window.onTurnstileDone = function () {
+      const btn = document.getElementById('go');
+      if (btn) btn.disabled = false;
+    };
+
+    const form = document.getElementById('submit');
+    const result = document.getElementById('result');
+
+    function render(text, tone) {
+      result.replaceChildren();
+      const p = document.createElement('p');
+      p.textContent = text;
+      if (tone === 'muted') p.style.color = 'var(--muted)';
+      if (tone === 'bad') p.style.color = '#c0392b';
+      result.append(p);
+    }
+
+    form?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const keytext = document.getElementById('keytext').value.trim();
+
+      if (!keytext.includes('-----BEGIN PGP')) {
+        render('That does not look like an armored public key.', 'bad');
+        return;
+      }
+
+      const tokenInput = form.querySelector('[name="cf-turnstile-response"]');
+      const token = tokenInput ? tokenInput.value : '';
+      if (sitekey && !token) {
+        render('Complete the challenge first.', 'bad');
+        return;
+      }
+
+      render('Submitting…', 'muted');
+      try {
+        const body = new URLSearchParams();
+        body.set('keytext', keytext);
+        if (token) body.set('cf-turnstile-response', token);
+
+        const res = await fetch('/vks/v1/upload', {
+          method: 'POST',
+          headers: { 'content-type': 'application/x-www-form-urlencoded' },
+          body: body.toString(),
+        });
+        const text = await res.text();
+
+        if (!res.ok) {
+          render(text.trim() || `Submission failed (${res.status}).`, 'bad');
+          return;
+        }
+
+        let payload = {};
+        try {
+          payload = JSON.parse(text);
+        } catch {
+          /* fall through to the generic message */
+        }
+        const fpr = payload.keys?.[0]?.fpr;
+        const wrap = document.createElement('div');
+        const head = document.createElement('p');
+        head.textContent = 'Submitted. Check your inbox to confirm each address.';
+        wrap.append(head);
+
+        if (fpr) {
+          const p = document.createElement('p');
+          p.append('Your key is already fetchable by fingerprint: ');
+          const code = document.createElement('code');
+          code.textContent = `gpg --keyserver hkps://${location.hostname} --recv-keys 0x${fpr}`;
+          p.append(code);
+          wrap.append(p);
+        }
+        result.replaceChildren(wrap);
+        form.reset();
+      } catch {
+        render('Network error while submitting.', 'bad');
+      }
+    });
+  </script>
+</Base>

@@ -71,8 +71,8 @@ The subject is lowercase, imperative, and has no trailing period. Keep it under
 `perf`, `build`, `i18n`, `revert`.
 
 **Scopes** name the part of the tree that changed: `pgp`, `worker`, `site`,
-`mail`, `db`, `ci`, `config`, `tools`. Omit the scope when the change is
-repository-wide.
+`mail`, `db`, `ci`, `config`, `tools`, `turnstile`. Omit the scope when the
+change is repository-wide.
 
 For `ci`, `docs`, `test` and `chore`, the scope is free-form, because those
 changes need subdivision the fixed list cannot anticipate: `ci(commits)`,

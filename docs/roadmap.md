@@ -61,7 +61,7 @@ This is the stage that is hardest to get wrong and easiest to get right, because
 4. Worker:
    a. Validate Turnstile via Siteverify (server-side validation is mandatory)
    b. Parse + verify the self-signature (already implemented)
-   c. On write, pool is always 'open', but do **not** write FTS
+   c. On write, pool is always 'pending', and it does not enter FTS
    d. Send a verification email for every UID
 5. The user clicks the email link → that UID becomes 'verified' → only then does it enter FTS
 ```
@@ -74,6 +74,19 @@ Rationale: v2 is the only stage where email verification can be enforced cheaply
 
 Cost: in UX terms, the user has to wait for a verification email after uploading. This matches the established
 behavior of keys.openpgp.org.
+
+### 2.1.1 Status
+
+Implemented on `feat/v2-web-upload`. The decisions taken while building it:
+
+| Question | Decision |
+|---|---|
+| Verification mail after upload | sent automatically, one per user ID |
+| Upload budget | five per network per hour, counting accepted material only |
+| Same address on several keys | allowed; there is no unique constraint on email |
+
+Pool naming: the document above says `open`, but the code has used **`pending`**
+since the pool model was tightened. `verified` is the only state that is indexed.
 
 ### 2.2 Concrete defenses
 
@@ -174,7 +187,7 @@ User path: upload once on the web page (passing the CAPTCHA) → afterwards upda
 
 ```
 - At most 3 new keys per IP /24 per day
-- All new keys default to pool='open' and do not enter FTS
+- All new keys default to pool='pending' and do not enter FTS
 - Daily cron scan: > N submissions from the same /24 → block that whole range
 ```
 
@@ -215,7 +228,7 @@ So when v2 ships, a one-time cleanup is required to remove all historical `pendi
 ```sql
 -- v2 migration script (to be run at that time)
 DELETE FROM key_fts WHERE fpr IN (
-  SELECT key_fpr FROM key_uids WHERE pool = 'open'
+  SELECT key_fpr FROM key_uids WHERE pool = 'pending'
 );
 ```
 
@@ -230,7 +243,7 @@ This round of review turned up two problems that would directly break the roadma
 
 ### Bug 1: re-uploading wiped verification state
 
-`upsert()` used to be `DELETE FROM key_uids` followed by a fresh `INSERT ... 'open'`.
+`upsert()` used to be `DELETE FROM key_uids` followed by a fresh `INSERT ... 'pending'`.
 Consequence: **every time a user updated a key (adding a UID, changing a subkey), all verified email addresses fell back to `open`.**
 
 That is fatal for v2/v3 — updating a key is routine, and losing verification on each update means verification is meaningless.
