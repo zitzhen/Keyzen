@@ -17,16 +17,15 @@ const host = 'keyzen.zitzhen.cn';
   <h2>Submissions</h2>
 
   <p>
-    Public uploads are disabled. The operator imports keys directly and then asks
-    the owner to confirm the address. This is a temporary posture, not a
-    permanent one; the plan is to open a web form first and the native
-    <code>POST /pks/add</code> endpoint later.
+    Anyone may submit a key through the <a href="/submit/">submission page</a>,
+    which requires completing a challenge. Submissions are limited to five per
+    network per hour.
   </p>
 
   <p>
-    When uploads open, a key will only be published after its address is
-    confirmed. Anything that arrives unverified will stay retrievable by
-    fingerprint but invisible to search.
+    A submitted key is stored immediately but published only after each address
+    on it confirms by email. Anything unconfirmed stays retrievable by
+    fingerprint and invisible to search.
   </p>
 
   <h2>What is accepted</h2>
