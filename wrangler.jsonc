@@ -62,6 +62,13 @@
     "WKD_POLICY": "protocol-version: 1\nsubmission-address: keyzen-admin@keyzen.zitzhen.cn\n",
     "SITE_NAME": "Keyzen",
     "MAIL_FROM": "keyzen@zitzhen.cn",
+    // Feishu's public SMTP relay. 465 was probed directly: TLS completes and the
+    // server answers "220 ... ESMTP ready". 587 is also open, but this Worker
+    // only reaches it through STARTTLS, so 465 is the simpler path.
+    //
+    // A hostname is not a credential, so it lives here rather than in a secret.
+    // SMTP_USER and SMTP_PASS remain secrets.
+    "SMTP_HOST": "smtp.feishu.cn",
     // 465 is implicit TLS (SMTPS): the connection is encrypted from the first
     // byte, so no STARTTLS exchange happens. src/mail.js picks the mode from
     // this value alone, so a wrong number here fails the handshake rather than
@@ -72,9 +79,9 @@
     // start a session unless host, port and sender are all present and the port
     // is a real number, and it names the offending variable when it is not.
     //
-    // Set SMTP_HOST, SMTP_USER and SMTP_PASS with `wrangler secret put`.
-    // Do not also create a secret called SMTP_PORT: one value defined twice is
-    // a question with no good answer.
+    // Only the credentials are secrets: SMTP_USER and SMTP_PASS, via
+    // `wrangler secret put`. Do not also create secrets named SMTP_HOST or
+    // SMTP_PORT: one value defined twice is a question with no good answer.
     "SMTP_PORT": "465",
     // v1 accepts no public submissions; see docs/v1-spec.md.
     "OPEN_UPLOAD": "0"
