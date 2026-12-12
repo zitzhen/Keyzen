@@ -42,7 +42,7 @@ Requirements:
 | commits | `node scripts/check-commits.mjs` | non-conventional subjects, missing DCO sign-off (pull requests only) |
 | tests | `npm test` | logic errors, and the real `gpg` and SMTP journeys |
 | build | `npm run build` | broken Astro page or config |
-| build guards | `node scripts/check-build.mjs` | missing pages, unexpected JS bundles, size budget regressions, `localhost` links |
+| build guards | `node scripts/check-build.mjs` | missing pages or brand assets, unexpected JS bundles, size budget regressions, `localhost` links, a tab icon that no longer adapts to the colour scheme |
 | worker | `wrangler deploy --dry-run` | binding mistakes, oversized bundle |
 
 Run `npm run check` locally to get the test and build jobs in one command. The
@@ -138,6 +138,29 @@ anything that did not speak the actual protocol.
 Keys in `test/fixtures/` are generated for tests. The SMTP certificate is
 generated at test time by `test/make-cert.js` rather than committed, so the
 repository never contains a private key that a scanner would flag.
+
+## Brand assets
+
+The favicons, the homepage lockup, and the link-preview image are committed
+under `src/site/public/`. Do not edit them by hand: they are generated from the
+artwork in the [`keyzen-icon`](https://github.com/zitzhen/keyzen-icon)
+repository, which is kept separate so the PSDs are not part of this clone.
+
+```bash
+git clone --depth 1 https://github.com/zitzhen/keyzen-icon .icon-src
+node scripts/make-site-icons.mjs .icon-src
+git add src/site/public
+```
+
+`.icon-src/` is ignored. Regeneration is deterministic, so a rerun with no
+artwork change produces no diff — if it does, the artwork moved.
+
+The script has to key the lockup out of its black background, and the mark is
+white, so two variants come out: one for light backgrounds and one for dark.
+`node scripts/check-build.mjs` fails if a page stops referencing either of them,
+if the tab icon stops adapting to the colour scheme, or if a referenced asset is
+missing — all of which build cleanly and only show up as a blank tab or an
+invisible logo in the browser.
 
 ## Style
 

@@ -24,3 +24,8 @@ dist/
 *.log
 .idea/
 .vscode/
+
+# Source artwork for the brand assets, cloned from the keyzen-icon repository
+# when regenerating them. Never committed: the PSDs are tens of megabytes and
+# the generated files in src/site/public are what the build actually uses.
+.icon-src/

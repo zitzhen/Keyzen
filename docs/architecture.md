@@ -309,9 +309,14 @@ repository                     Cloudflare
 ├── src/openpgp.js    ───────  ↑
 ├── migrations/       ───────  D1 schema (wrangler d1 migrations apply)
 ├── wrangler.jsonc    ───────  bindings for D1 / R2 / KV / Assets
-├── public/           ───────  Workers Static Assets (homepage, upload form, info pages)
+├── src/site/         ───────  Astro sources for Workers Static Assets
 └── test/             ───────  node --test (local, runs without wrangler)
 ```
+
+`src/site/public/` holds the brand assets (favicons, the lockup, the link
+preview). They are committed rather than fetched at build time; the artwork they
+were generated from lives in the separate `keyzen-icon` repository, and
+`scripts/make-site-icons.mjs` regenerates them from a checkout of it.
 
 Choosing **Workers + Static Assets** over Pages: the same Worker needs both dynamic routes and a
 static homepage. Pages Functions could do it too, but a Workers Custom Domain will

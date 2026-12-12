@@ -8,7 +8,19 @@ const host = 'keyzen.zitzhen.cn';
   title="Keyzen"
   description="An OpenPGP keyserver that runs entirely on Cloudflare's edge — no server to operate, no port outside 443."
 >
-  <h1>Keyzen</h1>
+  <h1 class="hero">
+    <picture>
+      <source srcset="/logo/logo-on-light.png" media="(prefers-color-scheme: light)" />
+      <img
+        src="/logo/logo-on-dark.png"
+        alt="Keyzen — OpenPGP keyserver"
+        width="880"
+        height="349"
+        decoding="async"
+        fetchpriority="high"
+      />
+    </picture>
+  </h1>
   <p class="lede">
     An OpenPGP keyserver that runs entirely on Cloudflare's edge. Speak
     <code>hkps</code> to it with GnuPG, on port 443, with no server to operate.
@@ -80,3 +92,20 @@ gpg --keyserver hkps://{host} --search-keys alice@{host}</code></pre>
     </tbody>
   </table>
 </Base>
+
+<style>
+  /* The lockup replaces the word "Keyzen" in the h1 on this page only: it is a
+     landing page, and the mark is the thing to show. Every other page keeps a
+     text h1, and the header keeps a text wordmark so the nav stays aligned. */
+  .hero {
+    margin: 0 0 1.5rem;
+    max-width: 22rem;
+  }
+
+  .hero picture,
+  .hero img {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+</style>
