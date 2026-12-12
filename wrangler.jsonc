@@ -87,9 +87,12 @@
     // Only the password is a secret: SMTP_PASS, via `wrangler secret put`.
     // Do not also create secrets named SMTP_HOST, SMTP_PORT or SMTP_USER: one
     // value defined twice is a question with no good answer.
-    "SMTP_PORT": "465",
-    // v1 accepts no public submissions; see docs/v1-spec.md.
-    "OPEN_UPLOAD": "0"
+    "SMTP_PORT": "465"
+    // Whether public submissions are accepted is not controlled by a flag here.
+    // It follows from TURNSTILE_SECRET, which is a secret: with it set, uploads
+    // are open and every submission must pass the challenge. Without it, every
+    // public upload is refused with 503. There is no configuration in which
+    // anonymous uploads are accepted unchecked.
   },
 
   // Only two values are secrets, set with `wrangler secret put`:
