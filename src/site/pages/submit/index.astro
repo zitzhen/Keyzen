@@ -1,10 +1,21 @@
 ---
 import Base from '../../layouts/Base.astro';
 
+import { TURNSTILE_SITEKEY } from '../../../config.js';
+
 const host = 'keyzen.zitzhen.cn';
-// Public key used by the widget. A test key is used when the real one is not
-// configured yet, so the page still renders during development.
-const sitekey = import.meta.env.PUBLIC_TURNSTILE_SITEKEY ?? '';
+
+// The site key is resolved in this order:
+//
+//   1. PUBLIC_TURNSTILE_SITEKEY from the build environment, so a fork or a
+//      staging deploy can point at its own widget
+//   2. the value committed in src/config.js
+//
+// It has to be resolvable at BUILD time. Astro inlines this into the HTML, so a
+// value that exists only in wrangler.jsonc vars -- which Wrangler binds at upload
+// time, long after the site was built -- is never seen here. That is exactly the
+// trap that produced a submission page with no widget.
+const sitekey = import.meta.env.PUBLIC_TURNSTILE_SITEKEY ?? TURNSTILE_SITEKEY;
 ---
 
 <Base
