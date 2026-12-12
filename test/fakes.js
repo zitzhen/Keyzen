@@ -20,6 +20,7 @@ export class FakeD1 {
     this.wkd = new Map();
     this.verifyTokens = [];
     this.verifyRequests = [];
+    this.mailLog = [];
   }
 
   prepare(sql) {
@@ -219,6 +220,11 @@ export class FakeD1 {
     if (text.startsWith('INSERT INTO verify_tokens')) {
       const [token_hash, key_fpr, email, created_at, expires_at] = a;
       this.verifyTokens.push({ token_hash, key_fpr, email, created_at, expires_at, used_at: null, attempts: 0 });
+      return;
+    }
+    if (text.startsWith('INSERT INTO mail_log')) {
+      const [at, to_addr, fpr, ok, error, smtp_host, smtp_port, duration_ms] = a;
+      this.mailLog.push({ at, to_addr, fpr, ok, error, smtp_host, smtp_port, duration_ms });
       return;
     }
     if (text.startsWith('INSERT INTO verify_requests')) {

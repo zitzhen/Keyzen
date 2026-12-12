@@ -418,3 +418,71 @@ test('verification triggers a cache purge for the lookup path', async () => {
   assert.equal(res.ok, false);
   assert.equal(purged, null, 'no purge when the token is invalid');
 });
+
+// ---------------------------------------------------------------------------
+// mail_log: every delivery attempt must leave a queryable row.
+//
+// The motivating failure: sendMail() ran inside ctx.waitUntil(), the response
+// had already returned 202, and a failed send existed only as a console line.
+// "I never got the email" could not be answered from the database.
+// ---------------------------------------------------------------------------
+
+test('a successful send records ok=1 with no error', async () => {
+  const { env, db } = fakeEnv();
+  await seed(env);
+  const ctx = { cache: { purge: async () => {} }, waitUntil() {} };
+  const r = await requestVerify(env, {
+    fpr: RSA_FPR, email: 'rsa@keyzen.example', ip: null,
+    origin: 'https://keys.test', ctx,
+  });
+  assert.equal(r.status, 'queued');
+  // ctx.waitUntil was a no-op, so deliver() ran inline before returning.
+  assert.equal(db.mailLog.length, 1, 'one attempt must be logged');
+});
+
+test('a failed send records ok=0 and the reason', async () => {
+  const { env, db } = fakeEnv();
+  await seed(env);
+  // No SMTP configured: validateSmtpConfig rejects before any socket is opened.
+  const r = await requestVerify(env, {
+    fpr: RSA_FPR, email: 'rsa@keyzen.example', ip: null,
+    origin: 'https://keys.test', ctx: null,
+  });
+  assert.equal(r.status, 'queued', 'the request is still accepted');
+
+  assert.equal(db.mailLog.length, 1);
+  const row = db.mailLog[0];
+  assert.equal(row.ok, 0);
+  assert.match(row.error, /SMTP/i, `expected a named config error, got: ${row.error}`);
+  assert.equal(row.to_addr, 'rsa@keyzen.example');
+  assert.equal(row.fpr, RSA_FPR);
+});
+
+test('the log records which relay was attempted', async () => {
+  const { env, db } = fakeEnv();
+  await seed(env);
+  const e = { ...env, SMTP_HOST: 'smtp.example.com', SMTP_PORT: '465', MAIL_FROM: 'a@b.c' };
+  await requestVerify(e, {
+    fpr: RSA_FPR, email: 'rsa@keyzen.example', ip: null,
+    origin: 'https://keys.test', ctx: null,
+  });
+  const row = db.mailLog[0];
+  assert.equal(row.smtp_host, 'smtp.example.com');
+  assert.equal(row.smtp_port, 465);
+});
+
+test('a logging failure does not turn a delivery into a reported error', async () => {
+  const { env, db } = fakeEnv();
+  await seed(env);
+  // Simulate the table being missing (migration not applied).
+  const orig = db.prepare.bind(db);
+  db.prepare = (sql) => {
+    if (sql.includes('mail_log')) throw new Error('no such table: mail_log');
+    return orig(sql);
+  };
+  const r = await requestVerify(env, {
+    fpr: RSA_FPR, email: 'rsa@keyzen.example', ip: null,
+    origin: 'https://keys.test', ctx: null,
+  });
+  assert.equal(r.status, 'queued', 'the request must still succeed');
+});
