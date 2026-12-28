@@ -55,6 +55,31 @@ gpg --keyserver hkps://{host} --search-keys alice@{host}</code></pre>
     answer them. Use the full fingerprint or the 64-bit long key ID.
   </p>
 
+  <h2>Updating a key</h2>
+
+  <p>
+    Register a key once through the <a href="/submit/">submission page</a>. After
+    that, <code>gpg --send-keys</code> can publish updates (a new UID, a new
+    subkey, a revocation) to the existing fingerprint:
+  </p>
+
+  <pre><code>gpg --keyserver hkps://{host} --send-keys 0xFINGERPRINT</code></pre>
+
+  <p>
+    The native protocol cannot prove a human is present, so it only updates keys
+    that already exist. A fingerprint that has never been submitted is refused
+    with <code>403</code> and a body pointing at the submission page. Gpg itself
+    only prints "send failed" and hides the explanation, so if
+    <code>--send-keys</code> fails, submit the key on the web page first.
+  </p>
+
+  <p>
+    Updates are additive: stored packets are never removed or replaced, and a
+    new packet is accepted only if its self-signature verifies against the key's
+    own primary key. A new address still has to be confirmed by email before it
+    becomes searchable.
+  </p>
+
   <h2>Search semantics</h2>
 
   <p>
@@ -124,7 +149,9 @@ gpg --keyserver hkps://{host} --search-keys alice@{host}</code></pre>
       </tr>
       <tr><td>No such key</td><td><code>404</code></td><td>Short explanation, never cached</td></tr>
       <tr><td>Unsupported operation</td><td><code>501</code></td><td>Short explanation</td></tr>
-      <tr><td>Submission without authorization</td><td><code>401</code></td><td>Short explanation</td></tr>
+      <tr><td>New key sent via <code>gpg --send-keys</code></td><td><code>403</code></td><td>Pointer to the submission page</td></tr>
+      <tr><td>Existing key updated via <code>gpg --send-keys</code></td><td><code>200</code></td><td>JSON counts (duplicate or updated)</td></tr>
+      <tr><td>Conflicting public web re-upload</td><td><code>409</code></td><td>Short explanation</td></tr>
     </tbody>
   </table>
 

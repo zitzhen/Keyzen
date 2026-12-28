@@ -9,18 +9,21 @@ operate, patch, or keep awake.
 
 | Interface | Client | Purpose |
 |---|---|---|
-| `hkps://keyzen.zitzhen.cn` | `gpg --keyserver` | `--recv-keys`, `--search-keys` |
+| `hkps://keyzen.zitzhen.cn` | `gpg --keyserver` | `--recv-keys`, `--search-keys`, `--send-keys` (updates only) |
 | `/vks/v1/*` | scripts, web clients | direct lookup by fingerprint, key ID, or address |
 | `/.well-known/openpgpkey/*` | `gpg --locate-keys` | WKD discovery |
 
 ## Status
 
-Version 1. Public uploads are **disabled**; keys are imported by the operator and
-published once their owner confirms the address. Write endpoints require an admin
-bearer token.
-
-The staged plan towards user-facing uploads is in
-[docs/roadmap.md](docs/roadmap.md).
+Version 3. New keys are registered once through the [web submission
+page](src/site/pages/submit/index.astro) behind Turnstile; after that,
+`gpg --send-keys` may merge signed updates (new UIDs, subkeys, revocations)
+into the existing fingerprint over the native `POST /pks/add` protocol. The
+native path cannot create a new key: an unregistered fingerprint is refused
+with `403` and a readable pointer to the web page. Only packets verifiable
+against the key's own primary key are merged; stored packets are never removed
+or replaced by a public update. See [docs/roadmap.md](docs/roadmap.md) for the
+v1 → v2 → v3 reasoning.
 
 ## Why HKPS and not HKP
 
@@ -43,11 +46,12 @@ architecture most:
 
 ## What is verified, not assumed
 
-`npm test` runs 73 tests. Eight of them drive real protocols end to end:
+`npm test` runs 122 tests, including real protocols end to end:
 
 | Test | What it proves |
 |---|---|
-| `test/e2e.test.js` | A real `gpg` binary talks to the Worker: `--recv-keys`, `--search-keys`, and `--send-keys` being refused |
+| `test/e2e.test.js` | A real `gpg` binary talks to the Worker: `--recv-keys`, `--search-keys`, and the native `--send-keys` request shape (update existing only) |
+| `test/v3-native.test.js` | Native updates merge verified self-signatures, preserve stored packets, and refuse new fingerprints with 403 |
 | `test/flow.test.js` | The whole journey: import → real SMTP delivery → click the link in the message → the key becomes searchable → WKD resolves |
 | `test/mail.test.js` | Real SMTP conversation: STARTTLS upgrade, multi-line EHLO, auth failure, refusal to downgrade to plaintext |
 
@@ -63,6 +67,7 @@ src/                  Worker (deployed code)
   store.js            storage and HKP handlers
   openpgp.js          packet parser, fingerprinting, mr index, WKD hash
   verify.js           self-signature verification via WebCrypto
+  merge.js            v3 native update merge (additive, signature-verified)
   verify-email.js     token issue and redemption
   mail.js             SMTP client
 src/site/             Astro sources (build-time only)
@@ -88,7 +93,7 @@ is static output, the Worker is deployed code.
 ```bash
 npm install
 
-npm test              # 73 tests, including the real gpg and SMTP journeys
+npm test              # full suite, including the real gpg and SMTP journeys
 npm run build         # static site into ./dist
 npm run check         # test + build + output guards
 npx wrangler dev      # Worker plus assets on a local port
@@ -109,17 +114,19 @@ confirmed stays out of full-text search, out of `by-email`, and out of WKD. It
 remains retrievable by fingerprint, which is essential: a key must be fetchable
 before anyone can verify it.
 
-**Third-party signatures are dropped.** Verifying and storing arbitrary
+**Third-party signatures are dropped on merge.** Verifying and storing arbitrary
 third-party signatures reintroduces the certificate-flooding attack class that
-made SKS-era servers unusable. Only signatures made by the key's own primary key
-are kept, and they are cryptographically verified rather than trusted by their
-issuer field.
+made SKS-era servers unusable. Native updates only add packets signed by the
+key's own primary key, and each new signature is cryptographically verified
+rather than trusted by its issuer field.
 
 ## Known gaps
 
 1. **v4 signatures only.** RFC 9580 v5/v6 keys parse but fail verification.
-2. **Re-import replaces rather than merges.** `key_packets` exists but is not yet
-   used for incremental merging.
+2. **Admin re-import replaces; native updates merge.** Public `POST /pks/add`
+   merges additively, but an operator-authenticated upload still replaces the
+   stored key. `key_packets` records packet hashes for dedupe; the native merge
+   compares packets directly.
 3. **The admin purge endpoint is a stub.** It echoes its argument; verification
    itself does issue a real `ctx.cache.purge()`.
 4. **WKD covers `@keyzen.zitzhen.cn` only.** This follows from the protocol:

@@ -174,44 +174,70 @@ no-cache" does not affect our caching.
 
 ## 5. Write Path
 
-`POST /pks/add` (form-urlencoded, `keytext`) and `POST /vks/v1/upload` (JSON, `keytext`)
-share a single pipeline:
+Two entry points share parsing, verification, size limits and persistence, but
+not their authorization rules:
+
+| Entry point | Caller | Can create? | Can change an existing key? |
+|---|---|---|---|
+| `POST /vks/v1/upload` | browser form | yes, after Turnstile + per-network quota | no (`409` conflict) |
+| `POST /vks/v1/upload` | admin bearer | yes | yes (replace) |
+| `POST /pks/add` | admin bearer | yes | yes (replace) |
+| `POST /pks/add` | `gpg --send-keys` (no token) | **no, `403`** | yes, additive merge only |
+
+The native path cannot carry a Turnstile token, so v3 uses Option A from the
+roadmap: creation stays on the web form, and `gpg --send-keys` may only update a
+fingerprint that is already registered.
 
 ```
-1. Anti-abuse gate
-   ├─ Admin token (v1: the write entry point is not open to the public)
-   └─ CF Rate Limiting Rule (free tier allows only 1: /pks/add, 10-second window)
+1. Gate
+   ├─ Admin bearer token → create or replace
+   ├─ /pks/add without token → v3 native update-only path (no Turnstile, no web quota)
+   └─ /vks/v1/upload without token → per-network quota + Turnstile Siteverify
 2. Size/count gate: body ≤ 1 MiB, key ≤ 512 KiB, packets ≤ 4096, uids ≤ 64
 3. Parse: dearmor → packets → parseKey (in-house, not openpgp.js)
 4. Verify signatures (WebCrypto, each self-signature one by one): do real cryptographic
    verification, not just a look at the issuer field.
    Both RSA (RSASSA-PKCS1-v1_5) and Ed25519 (verify against the digest after packing r||s)
    are supported. At least one UID self-signature must verify, otherwise 400.
-5. Merge (see 5.1)
+5. Merge (see 5.1) for native updates; admin uploads replace
 6. Persist: R2 put the new object → D1 batch updates the pointer + version (CAS)
 7. Invalidate: purge the cache prefix for that fpr
-8. Return 200 (**must be 200**)
+8. Return 200 (**must be 200**; refusal for an unknown native fingerprint is 403, never 404)
 ```
 
 ### 5.1 Merge Semantics
 
 A key is a **packet stream**, not a file. A second upload of the same key usually just adds a few
-signature packets.
+signature packets. For an unauthenticated `gpg --send-keys`, `src/merge.js` implements the
+additive merge:
 
 ```
-incoming := the parsed packet sequence
-stored   := the current object on R2 (if any)
-merged   := dedupe(stored ∪ incoming)     // by packet SHA-256
-if merged == stored:
-    return 200 + {"inserted":0,"duplicate":1}   // idempotent
+stored   := the current object on R2
+incoming := the uploaded packet sequence
+merged   := stored packets (byte-for-byte, authoritative)
+            + verified new packets from incoming
+if no new packet verified:
+    return 200 + {"duplicate": 1}                  // idempotent
 else:
     normalized ordering: primary packet → direct signatures → each uid (uid packet + its
     self-signatures/revocations) → each subkey (subkey packet + binding signature)
     write the new R2 object, update D1
 ```
 
-**Only self-signatures are accepted** (`0x10–0x13`, `0x1F`, `0x20`, `0x28`, `0x30`), and they must
-**verify successfully**. Third-party signatures are **discarded** by default.
+**Only self-signatures are accepted**, and they must **verify successfully** over the exact
+packet they cover:
+
+| Signature type | Commits to | Applies to |
+|---|---|---|
+| `0x10–0x13`, `0x30` | primary key + user ID | new/existing UID |
+| `0x18`, `0x28` | primary key + subkey | new/existing subkey |
+| `0x1F`, `0x20` | primary key | direct signature / key revocation |
+
+Third-party and unsigned packets are **ignored** by the merge. Stored packets are never removed or
+rewritten by a public update, so an anonymous caller cannot drop a verified UID, roll a key back,
+or attach an unsigned address. A newly added UID still enters `pending` and receives the normal
+verification mail; existing verified UIDs keep their pool. Operator-authenticated re-imports still
+replace the stored bytes.
 
 > Why real verification is mandatory: the `issuer` subpacket is an attacker-controlled field.
 > Comparing only the issuer against the keyid is equivalent to letting anyone attach
@@ -247,15 +273,15 @@ thing we might need later.
 
 ## 6. UID and Privacy Model
 
-Three pools, semantically aligned with keys.openpgp.org but **without mandatory verification**:
+Three pools:
 
 | Pool | Who can look it up | How to enter |
 |---|---|---|
-| `open` | by fpr / keyid / **email** | enters on upload (default) |
-| `verified` | same as above + matchable by `by-email` | email verification passed (needs the ability to send mail, disabled in the MVP) |
-| `unlisted` | **only by fpr / keyid** | the user marks it explicitly |
+| `pending` | fetch by fpr / keyid only | enters on upload/merge (default) |
+| `verified` | same as above + search, `by-email`, WKD | email verification passed |
+| `unlisted` | **only by fpr / keyid** | the user asks the operator to hide it |
 
-Text search in `op=index` searches only `open` + `verified`. `unlisted` uids do not appear in the
+Text search in `op=index` searches only `verified`. `unlisted` UIDs do not appear in the
 FTS table, but they still appear in the key packet returned by `op=get` (those are bytes the user
 uploaded themselves and should not be tampered with).
 
@@ -282,24 +308,21 @@ configure it to use the `open` pool) and, on a hit, return the **binary** (not a
 
 ## 8. Anti-Abuse
 
-| Layer | Mechanism | Free-tier feasibility |
-|---|---|---|
-| Application | admin bearer token (the only write entry point in v1) | pure code |
-| Edge | Rate Limiting Rule: `/pks/add` 10 s / IP (only needed when `OPEN_UPLOAD=1`) | free tier has only 1 rule and a 10 s window |
-| Application | accept only self-signatures + packet count cap | pure code |
-| Application | 512 KiB per key / 1 MiB per request | pure code |
-| Data | audit the `uploads` table by IP hash, anomalies automatically go into the KV denylist | pure code |
-| Ops | daily cron scans for abnormal growth (Cron free tier: 5 per account) | pure code |
+Current layers:
 
-**v1 has decided not to open public uploads** (see [v1 scope](v1-scope.md)), so this whole section
-is inactive: both `/pks/add` and `/vks/v1/upload` require
-`Authorization: Bearer <ADMIN_TOKEN>`. `gpg --send-keys` cannot attach that header, so it is
-rejected with 401 — this is a deliberate trade-off.
+| Layer | Mechanism |
+|---|---|
+| Application | admin bearer token for creation and replacement |
+| Application | web upload: Turnstile Siteverify on the server + 5 accepted keys per network per hour |
+| Application | native `/pks/add`: update-only; unknown fingerprints return `403`; additive verified merge cannot store unsigned packets |
+| Application | accept only self-signatures + packet count / UID / size caps |
+| Edge | optional Rate Limiting Rule on `/pks/add` (the native path is cheap but still writes an audit row per request) |
+| Data | audit the `uploads` table by IP hash, including `rejected` native attempts |
 
-If uploads are opened later, enable the layered scheme described here:
-- Edge Rate Limiting Rule (free tier: 1 rule slot, 10-second window)
-- Application-layer Turnstile (web form) + size/packet caps (already present)
-- `OPEN_UPLOAD=1` environment variable for a one-switch transition; the code already supports it
+The native path deliberately does not consume the web upload quota and does not
+ask for Turnstile: gpg cannot supply either. Storage poisoning is blocked by
+the update-only rule plus the verified-additive merge; traffic flooding is left
+to the edge rule and the audit trail.
 
 ## 9. Deployment Shape
 

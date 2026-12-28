@@ -114,6 +114,11 @@ Constraints:
 Measured conclusion: **success must be 200**. To express "already exists", say it in the 200 body
 (gpg does not read the body; the web form does).
 
+v3 adds one server-side rule on this endpoint: an unregistered fingerprint is refused with `403`
+(never `404`) and a plain body pointing at `/submit/`. An existing fingerprint is merged and
+answers `200`, including an idempotent duplicate. gpg hides the body behind "send failed", which is
+why the submission and docs pages spell out the web-first rule.
+
 ## 3. Redirects
 
 - Only **301 / 302 / 307** are followed; 303 and 308 are **not followed**.

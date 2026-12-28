@@ -73,6 +73,12 @@ gpg --keyserver hkps://{host} --search-keys alice@{host}</code></pre>
     vouching for another's address.
   </p>
   <p>
+    After a key has been registered here, <code>gpg --send-keys</code> can publish
+    signed updates (new UIDs, subkeys, revocations) to its existing fingerprint.
+    A key that was never submitted through the web page cannot be created with
+    <code>--send-keys</code>; it is refused with <code>403</code>.
+  </p>
+  <p>
     For the reasoning behind this model, see
     <a href="/docs/">the documentation</a>.
   </p>
@@ -88,6 +94,7 @@ gpg --keyserver hkps://{host} --search-keys alice@{host}</code></pre>
       <tr><td><code>/vks/v1/by-fingerprint/&lt;fpr&gt;</code></td><td>Direct lookup by fingerprint</td></tr>
       <tr><td><code>/vks/v1/by-email/&lt;addr&gt;</code></td><td>Lookup by verified address</td></tr>
       <tr><td><code>POST /vks/v1/upload</code></td><td>Submit a key (challenge required)</td></tr>
+      <tr><td><code>POST /pks/add</code></td><td>Native <code>gpg --send-keys</code> (updates existing keys only)</td></tr>
       <tr><td><code>POST /vks/v1/request-verify</code></td><td>Resend a confirmation message</td></tr>
       <tr><td><code>/.well-known/openpgpkey/hu/&lt;hash&gt;</code></td><td>WKD, for <code>gpg --locate-keys</code></td></tr>
     </tbody>

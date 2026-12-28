@@ -21,6 +21,7 @@ import {
   PacketError,
 } from './openpgp.js';
 import { verifyKey } from './verify.js';
+import { mergeKeyUpdate } from './merge.js';
 import { verifyTurnstile } from './turnstile.js';
 import { requestVerify } from './verify-email.js';
 
@@ -636,6 +637,104 @@ export async function handleLookup(request, env, url, storeOverride) {
   return text('Operation not implemented\n', 501);
 }
 
+function countStatuses(results) {
+  return results.reduce((acc, r) => {
+    acc[r.status] = (acc[r.status] || 0) + 1;
+    return acc;
+  }, {});
+}
+
+/**
+ * v3 native protocol: gpg --send-keys posts to /pks/add with only keytext.
+ *
+ * It cannot carry a Turnstile token, so creation stays on the web form and
+ * this path may only merge updates into a fingerprint that already exists.
+ * Rejection is 403, never 404 (HKP forbids 404 for a refusal), and the body
+ * names the web page because gpg itself only reports "send failed".
+ */
+async function handleNativeAdd({ request, env, store, ctx, ip, keyText }) {
+  let prepared;
+  try {
+    prepared = await prepareUpload(keyText);
+  } catch (e) {
+    if (e instanceof HttpError) return text(`${e.message}\n`, e.status);
+    throw e;
+  }
+
+  const origin = new URL(request.url).origin;
+  const submitUrl = `${origin}/submit/`;
+  const results = [];
+  const addedUids = [];
+
+  for (const { buf, parsed } of prepared) {
+    const fpr = parsed.fpr;
+    const existingFprs = await store.find({ kind: 'fpr', value: fpr });
+    if (existingFprs.length === 0) {
+      await store.audit(now(), ip, fpr, 'rejected', 'native upload of new key refused');
+      results.push({ status: 'rejected', fpr, reason: 'not-registered' });
+      continue;
+    }
+
+    const existing = await store.readKey(fpr);
+    if (!existing) {
+      results.push({ status: 'rejected', fpr, reason: 'not-registered' });
+      continue;
+    }
+
+    const oldParsed = await parseKey(existing.buf);
+    let merged;
+    try {
+      merged = await mergeKeyUpdate(existing.buf, buf);
+    } catch (e) {
+      if (e instanceof PacketError) return text(`invalid key: ${e.message}\n`, 400);
+      throw e;
+    }
+
+    const mergedParsed = merged.changed ? await parseKey(merged.buf) : oldParsed;
+    const result = await store.upsert(merged.buf, mergedParsed, { ip, allowUpdate: true });
+    results.push(result);
+
+    if (merged.changed && merged.addedUids.length > 0 && result.status === 'updated') {
+      addedUids.push({ fpr, uids: merged.addedUids });
+    }
+  }
+
+  // A newly added, validly self-signed UID still has to prove the address.
+  // Existing addresses are not re-mailed on every routine update.
+  for (const { fpr, uids } of addedUids) {
+    for (const uid of uids) {
+      const email = extractEmail(uid);
+      if (!email) continue;
+      const job = requestVerify(env, { fpr, email, ip, origin, ctx });
+      if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(job.catch(() => {}));
+      else await job.catch(() => {});
+    }
+  }
+
+  const counts = countStatuses(results);
+  const rejected = results.filter((r) => r.status === 'rejected');
+  if (rejected.length > 0) {
+    const fprs = rejected.map((r) => r.fpr).join(', ');
+    return json(
+      {
+        ok: false,
+        error: 'native submission only updates keys that already exist',
+        message:
+          `Key ${fprs} is not registered. Upload it once via the web page first: ` +
+          `${submitUrl} — after that, gpg --send-keys can update it.`,
+        submit: submitUrl,
+        counts,
+        keys: results,
+      },
+      403,
+      { 'cache-control': 'no-store' }
+    );
+  }
+
+  // gpg treats anything other than 200 as failure, including 201/204/304.
+  return json({ ok: true, counts, keys: results }, 200, { 'cache-control': 'no-store' });
+}
+
 /**
  * Accept one submission.
  *
@@ -650,6 +749,10 @@ export async function handleLookup(request, env, url, storeOverride) {
  *
  * On success every key is stored as `pending` and a verification message is
  * sent for each user ID. Publication still waits for the address owner.
+ *
+ * `/pks/add` without an admin token takes the v3 native-update path instead:
+ * gpg cannot solve a challenge, so that request may only merge into an
+ * already-registered fingerprint.
  */
 export async function handleAdd(request, env, storeOverride, ctx) {
   const len = Number(request.headers.get('content-length') || 0);
@@ -658,6 +761,7 @@ export async function handleAdd(request, env, storeOverride, ctx) {
   const store = storeOverride || new Store(env);
   const ip = await ipHash(request);
   const admin = storeOverride ? true : await isValidAdmin(request, env);
+  const native = new URL(request.url).pathname === '/pks/add';
 
   const ct = (request.headers.get('content-type') || '').toLowerCase();
   let keyText;
@@ -676,6 +780,10 @@ export async function handleAdd(request, env, storeOverride, ctx) {
   }
   if (typeof keyText !== 'string' || !keyText.includes('-----BEGIN PGP')) {
     return text('Missing keytext\n', 400);
+  }
+
+  if (!admin && native) {
+    return await handleNativeAdd({ request, env, store, ctx, ip, keyText });
   }
 
   // The operator is exempt: they have the token, they are not a stranger, and
@@ -742,10 +850,7 @@ export async function handleAdd(request, env, storeOverride, ctx) {
     }
   }
 
-  const counts = results.reduce((acc, r) => {
-    acc[r.status] = (acc[r.status] || 0) + 1;
-    return acc;
-  }, {});
+  const counts = countStatuses(results);
   const hasConflict = results.some((r) => r.status === 'conflict');
   // Successful uploads must be 200: dirmngr treats 201/202/204/304 as failure.
   return json(

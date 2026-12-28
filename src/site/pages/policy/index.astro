@@ -29,6 +29,14 @@ const { adminEmail } = resolvePublicSite(import.meta.env);
     fingerprint and invisible to search.
   </p>
 
+  <p>
+    Once a key is registered, <code>gpg --send-keys</code> may publish signed
+    updates to its existing fingerprint. The native protocol cannot create a new
+    key: an unregistered fingerprint is refused with <code>403</code>. Updates
+    are additive and every new packet must verify against the key's own primary
+    key; stored packets are never removed.
+  </p>
+
   <h2>What is accepted</h2>
 
   <ul>
@@ -47,6 +55,7 @@ const { adminEmail } = resolvePublicSite(import.meta.env);
       trusted.
     </li>
     <li>Third-party signatures. They are discarded, not stored.</li>
+    <li>New keys sent through the native <code>gpg --send-keys</code> protocol.</li>
     <li>Corrupted or truncated packet streams.</li>
   </ul>
 

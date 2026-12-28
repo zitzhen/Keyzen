@@ -56,9 +56,11 @@ Edit `.env.docker` and set at least:
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` / `MAIL_FROM` | For email verification | Outbound SMTP relay credentials (`SMTP_PORT` must be `465` or `587`). |
 | `KEYZEN_PORT` | Optional | Loopback host port mapped to container port `8080` in `docker-compose.yml` (default `8080`). |
 
-Public uploads may create a new fingerprint or repeat identical key bytes. A changed
-upload for an existing fingerprint returns `409 Conflict`; updating an existing key
-requires the admin bearer token.
+Public web uploads may create a new fingerprint or repeat identical key bytes. A
+changed web upload for an existing fingerprint returns `409 Conflict`; updating an
+existing key requires the admin bearer token or the native `gpg --send-keys` path
+(`POST /pks/add`), which merges only cryptographically verified self-signatures and
+refuses unregistered fingerprints with `403`.
 
 Build and start the container:
 

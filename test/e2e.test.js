@@ -125,10 +125,11 @@ test('gpg --recv-keys imports a key from the Worker', { skip: !hasGpg }, async (
   });
 });
 
-test('gpg --send-keys cannot publish, because it carries no challenge token', { skip: !hasGpg }, async () => {
-  // Since v2 the endpoint accepts strangers, but only with a Turnstile token.
-  // gpg can attach neither a token nor an Authorization header, so --send-keys
-  // from a plain client must be refused.
+test('gpg --send-keys cannot create a new key; the refusal is a readable 403', async () => {
+  // v3 opens the native protocol for updates only. A key that is not
+  // registered is refused with 403 (never 404, which HKP reserves for a
+  // missing lookup), and the body names the web page because gpg itself only
+  // prints "send failed".
   //
   // This is asserted over HTTP rather than through `gpg --send-keys` on purpose:
   // dirmngr spends ten seconds resolving the DNS name before it even opens the
@@ -146,8 +147,120 @@ test('gpg --send-keys cannot publish, because it carries no challenge token', { 
       },
       body: 'keytext=' + encodeURIComponent(ed),
     });
-    assert.equal(res.status, 503, 'no TURNSTILE_SECRET is configured in tests');
+    assert.equal(res.status, 403, 'a new key must be refused without creating it');
+    const body = await res.text();
+    assert.match(body, /web page first/i);
+    assert.match(body, /\/submit\//);
     assert.equal(db.keys.size, 0, 'nothing must be stored');
+  });
+});
+
+test('gpg --send-keys updates an existing key over the native protocol', async () => {
+  await withServer(async ({ port, env, db }) => {
+    const v1 = (await fixture('native-v1.asc')).toString();
+    const v2 = (await fixture('native-v2.asc')).toString();
+    const fpr = (await fixture('native.fpr')).toString().trim();
+
+    // Registration happens once through the web/admin entry point.
+    const seeded = await worker.fetch(
+      new Request('https://keys.test/vks/v1/upload', {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded', ...ADMIN },
+        body: 'keytext=' + encodeURIComponent(v1),
+      }),
+      env
+    );
+    assert.equal(seeded.status, 200);
+
+    // Then the exact POST dirmngr sends: keytext only, no token, no auth.
+    const res = await fetch(`http://127.0.0.1:${port}/pks/add`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/x-www-form-urlencoded',
+        pragma: 'no-cache',
+        'cache-control': 'no-cache',
+      },
+      body: 'keytext=' + encodeURIComponent(v2),
+    });
+    assert.equal(res.status, 200, 'gpg requires 200 to report success');
+    assert.deepEqual((await res.json()).counts, { updated: 1 });
+    assert.equal(db.uids.length, 2);
+    assert.equal(
+      db.uids.find((u) => u.email === 'native2@keyzen.example').pool,
+      'pending'
+    );
+
+    // And a real gpg fetches the merged key back.
+    if (hasGpg) {
+      const home = await gpgHome();
+      try {
+        const { stdout, stderr } = await run(
+          'gpg',
+          [
+            '--homedir', home,
+            '--batch', '--no-tty',
+            '--keyserver', `hkp://127.0.0.1:${port}`,
+            '--recv-keys', fpr,
+          ],
+          { timeout: 30000 }
+        ).catch((e) => ({ stdout: e.stdout || '', stderr: e.stderr || String(e) }));
+        assert.ok(
+          !/no keyserver available|failed/i.test(String(stdout) + String(stderr)),
+          `gpg reported a transport failure:\n${stdout}${stderr}`
+        );
+        const listed = await run('gpg', ['--homedir', home, '--with-colons', '--list-keys']);
+        assert.match(listed.stdout, /native2@keyzen\.example/, 'updated UID must be in the keyring');
+      } finally {
+        await rm(home, { recursive: true, force: true });
+      }
+    }
+  });
+});
+
+test('a real gpg --send-keys updates an existing fingerprint', { skip: !hasGpg }, async () => {
+  await withServer(async ({ port, env, db }) => {
+    const v1 = (await fixture('native-v1.asc')).toString();
+    const fpr = (await fixture('native.fpr')).toString().trim();
+
+    // Register first; then gpg can only merge updates into this fingerprint.
+    const seeded = await worker.fetch(
+      new Request('https://keys.test/vks/v1/upload', {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded', ...ADMIN },
+        body: 'keytext=' + encodeURIComponent(v1),
+      }),
+      env
+    );
+    assert.equal(seeded.status, 200);
+
+    const home = await gpgHome();
+    try {
+      const v2path = fileURLToPath(new URL('./fixtures/native-v2.asc', import.meta.url));
+      await run('gpg', ['--homedir', home, '--batch', '--import', v2path]);
+      const { stdout, stderr } = await run(
+        'gpg',
+        [
+          '--homedir', home,
+          '--batch', '--no-tty',
+          '--keyserver', `hkp://127.0.0.1:${port}`,
+          '--send-keys', fpr,
+        ],
+        { timeout: 30000 }
+      ).catch((e) => ({ stdout: e.stdout || '', stderr: e.stderr || String(e) }));
+      const combined = String(stdout) + String(stderr);
+      assert.doesNotMatch(
+        combined,
+        /发送至公钥服务器失败|sending to keyserver failed|no data/i,
+        `gpg --send-keys failed:\n${combined}`
+      );
+      assert.equal(db.uids.length, 2, 'the second UID must have been merged in');
+      assert.equal(
+        db.uids.find((u) => u.email === 'native2@keyzen.example').pool,
+        'pending'
+      );
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
   });
 });
 
@@ -166,21 +279,27 @@ test('an admin-authenticated upload does land in the store', async () => {
 });
 
 test('an unauthenticated upload is refused, not silently stored', async () => {
-  // Since v2 the endpoint is open to the public, so a missing bearer token no
-  // longer means 401: it means the caller must pass Turnstile. With no
-  // TURNSTILE_SECRET configured the server refuses outright rather than falling
-  // back to accepting anonymous uploads.
+  // The web endpoint requires Turnstile; with no TURNSTILE_SECRET configured
+  // it refuses outright rather than falling back to anonymous uploads. The
+  // native endpoint refuses creation for a different reason (v3 Option A),
+  // and both leave the store empty.
   await withServer(async ({ port, db }) => {
     const ed = (await fixture('ed25519.asc')).toString();
-    for (const url of ['/pks/add', '/vks/v1/upload']) {
-      const res = await fetch(`http://127.0.0.1:${port}${url}`, {
+    const post = (url) =>
+      fetch(`http://127.0.0.1:${port}${url}`, {
         method: 'POST',
         headers: { 'content-type': 'application/x-www-form-urlencoded' },
         body: 'keytext=' + encodeURIComponent(ed),
       });
-      assert.equal(res.status, 503, url);
-      assert.match(await res.text(), /not open/i);
-    }
+
+    const web = await post('/vks/v1/upload');
+    assert.equal(web.status, 503);
+    assert.match(await web.text(), /not open/i);
+
+    const native = await post('/pks/add');
+    assert.equal(native.status, 403);
+    assert.match(await native.text(), /web page first/i);
+
     assert.equal(db.keys.size, 0, 'nothing may be stored');
   });
 });

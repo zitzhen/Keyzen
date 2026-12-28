@@ -121,10 +121,12 @@ function readOldLength(buf, i, lenType) {
 }
 
 /**
- * Walk the packet stream.
- * @returns {Array<{tag:number, body:Uint8Array}>}
+ * Walk the packet stream, keeping each packet's original bytes as well as its
+ * tag and body. The raw slice is what lets the v3 update merge preserve stored
+ * packets byte for byte instead of re-encoding them.
+ * @returns {Array<{tag:number, body:Uint8Array, raw:Uint8Array}>}
  */
-export function packets(buf) {
+export function packetRecords(buf) {
   const out = [];
   let i = 0;
   while (i < buf.length) {
@@ -145,10 +147,18 @@ export function packets(buf) {
     const start = i + hlen;
     const end = start + len;
     if (end > buf.length) throw new PacketError(`truncated packet tag=${tag} at ${i}`);
-    out.push({ tag, body: buf.subarray(start, end) });
+    out.push({ tag, body: buf.subarray(start, end), raw: buf.subarray(i, end) });
     i = end;
   }
   return out;
+}
+
+/**
+ * Walk the packet stream.
+ * @returns {Array<{tag:number, body:Uint8Array}>}
+ */
+export function packets(buf) {
+  return packetRecords(buf).map(({ tag, body }) => ({ tag, body }));
 }
 
 /** RFC 9580 §5.5.2 / RFC 4880 §12.2 fingerprint for v4, SHA-256 framing for v5/v6. */

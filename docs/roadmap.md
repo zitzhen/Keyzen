@@ -7,6 +7,9 @@ In one sentence:
 
 > **v2 can use a CAPTCHA to prove "this is a human"; v3 cannot, because `gpg --send-keys` sends nothing but bytes.**
 
+> **Status: v3 Option A is implemented.** The native protocol updates an existing
+> fingerprint and refuses new ones with `403`; see Option A in §3.3 for the shipped rules.
+
 ---
 
 ## 0. The essential difference between the three stages
@@ -18,7 +21,7 @@ In one sentence:
 | Can it require an email? | Not needed | Yes (verification can be enforced first) | No (gpg cannot interact) |
 | Cost of being flooded | None | Medium (CAPTCHA in place) | **High (pure machine flooding)** |
 | Main risk | None | Accidental upload / privacy | **Storage poisoning + email abuse** |
-| Current stage | v1 | | |
+| Current stage | | | **v3 (Option A)** |
 
 **Key conclusion: v3 cannot simply flip the switch that v2 turns on.** It needs an entirely different set of
 mechanisms that v2 does not need at all (see §3). This is the most important judgment in this document.
@@ -169,7 +172,7 @@ done
 
 ### 3.3 Suggested v3 shape (pick one of three)
 
-#### Option A: allow "supplement" but not "create" (recommended)
+#### Option A: allow "supplement" but not "create" (recommended, implemented)
 
 ```
 Behavior of POST /pks/add:
@@ -182,6 +185,27 @@ not "letting unknown machines push new keys into the database". This distinction
 most of the poisoning.
 
 User path: upload once on the web page (passing the CAPTCHA) → afterwards update freely with `gpg --send-keys`.
+
+**Implementation details (v3):**
+
+- Public `POST /pks/add` takes no Turnstile token and no quota slot; it only
+  accepts fingerprints already in `keys`. A new fingerprint returns `403` with
+  a body naming `<origin>/submit/` (never `404`), and writes an audit row
+  `rejected`. An admin bearer token still creates keys as before.
+- Updates are **additive merges** (`src/merge.js`): stored packets are preserved
+  byte for byte, and incoming packets are added only when cryptographically
+  verified against the stored primary key. New UIDs need a valid certification,
+  new subkeys need a valid binding signature (`0x18`), and new signatures on
+  existing UIDs/subkeys (including revocations) are verified over that exact
+  packet. Unsigned or third-party packets are dropped, so an anonymous caller
+  cannot drop a verified UID, roll a key back, or attach an address to someone
+  else's key.
+- Nothing new that verifies → `200` with `counts.duplicate = 1` (gpg's
+  idempotent retry). New valid UID → `200` with `counts.updated = 1`; the new
+  UID starts `pending` and gets the normal verification mail, while existing
+  verified UIDs keep their pool.
+- `/vks/v1/upload` (the web form) is unchanged: Turnstile + quota, creation
+  only, conflicting public replacement still `409`.
 
 #### Option B: fully open + strict quotas
 
@@ -274,7 +298,7 @@ Regression tests (`test/verify-email.test.js`):
 | 2 | ~~Add IP rate limiting to `request-verify`~~ | ✅ Done |
 | 3 | Ship v2 (Turnstile + enforced email verification) | Controllable |
 | 4 | Watch real traffic for 1–2 months | Decides which v3 option to take |
-| 5 | Implement v3 as Option A | Lowest risk |
+| 5 | ~~Implement v3 as Option A~~ | ✅ Done |
 
 **Do not skip step 4**. Whether v3 should be fully open, and what the quotas should be, depends on the real
 key growth rate and source distribution during v2 — quotas picked by gut feeling are usually either too loose or too tight.

@@ -128,21 +128,23 @@ Do not use `s-maxage`. If Workers Cache is ever enabled it reads `max-age`; and
 
 ## 7. Rate limiting
 
-Not needed in v1, because there is no public upload path. The Free plan's single
-Rate Limiting Rule slot can stay empty.
-
-`request-verify` self-limits: three messages per address per day, a five-minute
-cooldown per address, three per minute and twenty per day per network address.
-It also refuses any address that is not already a user ID on the key, so it
-cannot be used to mail a stranger.
-
-If public uploads are ever enabled, add a rule there:
+The web form is protected by server-side Turnstile plus a five-per-network-per-hour
+accepted-key quota. The native `POST /pks/add` path used by `gpg --send-keys`
+cannot carry a token, so it is update-only and merges only verified
+self-signatures; that blocks storage poisoning without a challenge. It is still
+worth putting the Free plan's single Rate Limiting Rule on the native path to
+bound repeated audit/DB writes:
 
 | Field | Value |
 |---|---|
 | Match | `http.request.uri.path eq "/pks/add"` |
 | Count | per IP, 5 per 10 seconds |
 | Action | Block, 429 |
+
+`request-verify` self-limits: three messages per address per day, a five-minute
+cooldown per address, three per minute and twenty per day per network address.
+It also refuses any address that is not already a user ID on the key, so it
+cannot be used to mail a stranger.
 
 ## 8. Post-deploy checks
 
@@ -157,11 +159,12 @@ curl -s -o /dev/null -w '%{http_code}\n' "https://$HOST/pks/lookup?op=stats"  # 
 # real client
 gpg --keyserver "hkps://$HOST" --recv-keys 0x<your fingerprint>     # succeeds
 gpg --keyserver "hkps://$HOST" --search-keys you@$HOST              # lists you
-gpg --keyserver "hkps://$HOST" --send-keys 0x<your fingerprint>     # refused (v1)
+gpg --keyserver "hkps://$HOST" --send-keys 0x<your fingerprint>     # 403 until registered via /submit/, then merges updates
 
 # authorization
-curl -s -o /dev/null -w '%{http_code}\n' -X POST "https://$HOST/vks/v1/upload" \
-  -H 'content-type: application/x-www-form-urlencoded' --data 'keytext=x'   # 401
+curl -s -o /dev/null -w '%{http_code}\n' "https://$HOST/vks/v1/stats"  # 401
+curl -s -X POST "https://$HOST/pks/add" -H 'content-type: application/x-www-form-urlencoded' \
+  --data 'keytext=-----BEGIN PGP' | head -c 120                          # 403, points at /submit/
 
 # responses must be length-delimited, never chunked
 curl -sI "https://$HOST/pks/lookup?op=get&search=0x<fpr>" | grep -i content-length

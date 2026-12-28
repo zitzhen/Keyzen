@@ -1,7 +1,7 @@
 ---
 import Base from '../../layouts/Base.astro';
 
-import { TURNSTILE_SITEKEY } from '../../../config.js';
+import { TURNSTILE_SITEKEY, resolvePublicSite } from '../../../config.js';
 
 // The site key is resolved in this order:
 //
@@ -14,6 +14,7 @@ import { TURNSTILE_SITEKEY } from '../../../config.js';
 // time, long after the site was built -- is never seen here. That is exactly the
 // trap that produced a submission page with no widget.
 const sitekey = import.meta.env.PUBLIC_TURNSTILE_SITEKEY ?? TURNSTILE_SITEKEY;
+const { host } = resolvePublicSite(import.meta.env);
 ---
 
 <Base
@@ -88,6 +89,20 @@ const sitekey = import.meta.env.PUBLIC_TURNSTILE_SITEKEY ?? TURNSTILE_SITEKEY;
     Addresses confirm independently. Receiving mail at one does not publish the
     others on the same key, which is deliberate: it prevents one person from
     vouching for another's address.
+  </p>
+
+  <h2>Updating with gpg --send-keys</h2>
+  <p>
+    Once the key is registered here, you can publish signed updates (a new UID,
+    a new subkey, a revocation) with:
+  </p>
+  <pre><code>gpg --keyserver hkps://{host} --send-keys 0x&lt;fingerprint&gt;</code></pre>
+  <p>
+    The native protocol only updates keys that already exist, because it cannot
+    carry a Turnstile token. If <code>--send-keys</code> reports "send failed",
+    submit the key on this page first: gpg does not display the server's
+    explanation, but the refusal is a <code>403</code> asking you to register it
+    here.
   </p>
 
   <h2>Limits</h2>

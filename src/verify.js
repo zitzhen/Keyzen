@@ -27,12 +27,25 @@ const PUB_RSA = new Set([1, 2, 3]);
 const PUB_EDDSA = 22;
 
 // Signature types a server is willing to attribute to the key itself.
-export const SELF_SIG_TYPES = new Set([
+// 0x18 (subkey binding) is included for v3 updates: a key that gains a subkey
+// arrives with a binding signature over the primary and the subkey.
+const CERT_SIG_TYPES = new Set([
   0x10, 0x11, 0x12, 0x13, // certification of a user ID
+  0x30, // certification revocation
+]);
+const SUBKEY_SIG_TYPES = new Set([
+  0x18, // subkey binding
+  0x28, // subkey revocation
+]);
+const DIRECT_SIG_TYPES = new Set([
   0x1f, // direct key signature
   0x20, // key revocation
-  0x28, // subkey revocation
-  0x30, // certification revocation
+]);
+
+export const SELF_SIG_TYPES = new Set([
+  ...CERT_SIG_TYPES,
+  ...SUBKEY_SIG_TYPES,
+  ...DIRECT_SIG_TYPES,
 ]);
 
 function u16(b, i) {
@@ -119,11 +132,17 @@ function concat(parts) {
 /**
  * The canonical data that a v4 signature commits to.
  *
- * @param keyBody  primary key packet body
- * @param sigBody  signature packet body
- * @param uidBody  user ID packet body, for certification signatures
+ * Different signature types commit to different packets:
+ *   - certifications / certification revocations: primary key + user ID
+ *   - subkey binding / revocation: primary key + subkey key packet
+ *   - direct signatures / key revocation: primary key only
+ *
+ * @param keyBody      primary key packet body
+ * @param sigBody      signature packet body
+ * @param uidBody      user ID packet body, for certification signatures
+ * @param subkeyBody   subkey packet body, for subkey binding signatures
  */
-function signedData(keyBody, sigBody, uidBody, version) {
+function signedData(keyBody, sigBody, { uidBody = null, subkeyBody = null }, version) {
   const hashedLen = u16(sigBody, 4);
   const parts = [keyHashMaterial(keyBody, version)];
   if (uidBody) {
@@ -135,6 +154,9 @@ function signedData(keyBody, sigBody, uidBody, version) {
     hdr[3] = (uidBody.length >>> 8) & 0xff;
     hdr[4] = uidBody.length & 0xff;
     parts.push(hdr, uidBody);
+  } else if (subkeyBody) {
+    // A subkey is hashed the same way as a public key packet (0x99 framing).
+    parts.push(keyHashMaterial(subkeyBody, version));
   }
   // version .. end of hashed subpackets
   parts.push(sigBody.subarray(0, 6 + hashedLen));
@@ -169,44 +191,73 @@ async function digest(hashName, data) {
 
 /**
  * Verify one self-signature.
+ *
+ * @param {object} args
+ * @param {Uint8Array} args.keyBody    primary key packet body
+ * @param {Uint8Array} args.sigBody    signature packet body
+ * @param {Uint8Array|null} args.uidBody     user ID body for certification types
+ * @param {Uint8Array|null} args.subkeyBody  subkey body for binding/revocation types
+ * @param {number} args.version
  * @returns {Promise<boolean>}
  */
-export async function verifySelfSignature({ keyBody, sigBody, uidBody = null, version }) {
+export async function verifySelfSignature({
+  keyBody,
+  sigBody,
+  uidBody = null,
+  subkeyBody = null,
+  version,
+}) {
   if (sigBody[0] !== 4) return false; // v3 sigs predate the modern layout
   const sigType = sigBody[1];
   if (!SELF_SIG_TYPES.has(sigType)) return false;
 
-  const pubAlgo = sigBody[2];
+  // Require the target packet the signature type commits to, and ignore any
+  // target passed for types that do not use one.
+  let targetUid = null;
+  let targetSubkey = null;
+  if (CERT_SIG_TYPES.has(sigType)) {
+    if (!uidBody) return false;
+    targetUid = uidBody;
+  } else if (SUBKEY_SIG_TYPES.has(sigType)) {
+    if (!subkeyBody) return false;
+    targetSubkey = subkeyBody;
+  }
+
   const hashAlgo = sigBody[3];
   const hashName = HASH_WEB[hashAlgo];
   if (!hashName) return false;
 
-  const info = publicKeyInfo(keyBody);
-  let key;
-  if (info.kind === 'rsa') {
-    key = await crypto.subtle.importKey(
-      'jwk',
-      {
-        kty: 'RSA',
-        n: base64url(info.n),
-        e: base64url(info.e),
-        alg: `RS${hashName.replace('SHA-', '')}`,
-        ext: true,
-      },
-      { name: 'RSASSA-PKCS1-v1_5', hash: hashName },
-      false,
-      ['verify']
-    );
-  } else if (info.kind === 'ed25519') {
-    key = await crypto.subtle.importKey('raw', info.raw, { name: 'Ed25519' }, false, ['verify']);
-  } else {
-    return false;
-  }
-
-  const data = signedData(keyBody, sigBody, uidBody, version);
-  const mpi = signatureMpi(sigBody);
-
   try {
+    const info = publicKeyInfo(keyBody);
+    let key;
+    if (info.kind === 'rsa') {
+      key = await crypto.subtle.importKey(
+        'jwk',
+        {
+          kty: 'RSA',
+          n: base64url(info.n),
+          e: base64url(info.e),
+          alg: `RS${hashName.replace('SHA-', '')}`,
+          ext: true,
+        },
+        { name: 'RSASSA-PKCS1-v1_5', hash: hashName },
+        false,
+        ['verify']
+      );
+    } else if (info.kind === 'ed25519') {
+      key = await crypto.subtle.importKey('raw', info.raw, { name: 'Ed25519' }, false, ['verify']);
+    } else {
+      return false;
+    }
+
+    const data = signedData(
+      keyBody,
+      sigBody,
+      { uidBody: targetUid, subkeyBody: targetSubkey },
+      version
+    );
+    const mpi = signatureMpi(sigBody);
+
     if (info.kind === 'rsa') {
       // RSASSA-PKCS1-v1_5 hashes the message itself.
       return await crypto.subtle.verify(
@@ -241,26 +292,30 @@ export async function verifySelfSignature({ keyBody, sigBody, uidBody = null, ve
  * @param parsed  output of parseKey()
  * @param buf     binary key data the parsed structure came from
  */
-export async function verifyKey(parsed, buf, { packets } ) {
+export async function verifyKey(parsed, buf, { packets }) {
   const pkts = packets(buf);
   const primary = pkts[0];
   if (!primary || primary.tag !== 6) throw new PacketError('missing primary key packet');
   const keyBody = primary.body;
 
   let verifiedUid = 0;
+  let target = null; // the UID or subkey packet the following signatures cover
 
   for (let i = 1; i < pkts.length; i++) {
     const { tag, body } = pkts[i];
-    if (tag === 13) continue;
+    if (tag === 13 || tag === 14) {
+      target = { tag, body };
+      continue;
+    }
     if (tag === 2) {
-      const uidEntry = findUidBefore(pkts, i);
       const ok = await verifySelfSignature({
         keyBody,
         sigBody: body,
-        uidBody: uidEntry ? uidEntry.body : null,
+        uidBody: target && target.tag === 13 ? target.body : null,
+        subkeyBody: target && target.tag === 14 ? target.body : null,
         version: parsed.version,
       });
-      if (ok && SELF_SIG_TYPES.has(body[1]) && body[1] >= 0x10 && body[1] <= 0x13) {
+      if (ok && target && target.tag === 13 && body[1] >= 0x10 && body[1] <= 0x13) {
         verifiedUid++;
       }
     }
@@ -268,12 +323,4 @@ export async function verifyKey(parsed, buf, { packets } ) {
 
   if (verifiedUid === 0) return false;
   return true;
-}
-
-function findUidBefore(pkts, index) {
-  for (let i = index - 1; i >= 0; i--) {
-    if (pkts[i].tag === 13) return pkts[i];
-    if (pkts[i].tag !== 2) return null;
-  }
-  return null;
 }
